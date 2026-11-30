@@ -51,23 +51,6 @@
         }
     },
     {
-        "id": "b4",
-        "channels": [
-            "b4"
-        ],
-        "type": "button",
-        "x": -0.55,
-        "y": -0.5,
-        "width": 0.15,
-        "height": 0.15,
-        "parameters": {
-            "text": [
-                "Gripper"
-            ],
-            "mode": "toggle"
-        }
-    },
-    {
         "id": "b5",
         "channels": [
             "b5"
@@ -165,7 +148,7 @@
         "height": 0.5,
         "parameters": {
             "text": [
-                "Front"
+                "FL"
             ],
             "snap": 0
         }
@@ -182,7 +165,7 @@
         "height": 0.5,
         "parameters": {
             "text": [
-                "Rear"
+                "FR"
             ],
             "snap": 0
         }
@@ -199,7 +182,7 @@
         "height": 0.5,
         "parameters": {
             "text": [
-                "Wrist"
+                "BL"
             ],
             "snap": 0
         }
@@ -216,27 +199,9 @@
         "height": 0.5,
         "parameters": {
             "text": [
-                "Z"
+                "BR"
             ],
             "snap": 0
-        }
-    },
-    {
-        "id": "right",
-        "channels": [
-            "a7",
-            "a8"
-        ],
-        "type": "joystick",
-        "x": 0.9,
-        "y": 0.72,
-        "width": 0.18,
-        "height": 0.22,
-        "parameters": {
-            "text": [
-                "",
-                "Translate"
-            ]
         }
     },
     {

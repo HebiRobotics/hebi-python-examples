@@ -46,7 +46,7 @@ class MobileIOUpdater:
     def __init__(
         self,
         mobile_io: MobileIO,
-        demo_config: Mapping[type[ControllerState], tuple[str | Path, Callable[[MobileIO], tuple]]],
+        demo_config: Mapping[type[ControllerState] | MobileIOModes, tuple[str | Path, Callable[[MobileIO], tuple]]],
         idle_inputs: tuple | None = None,
     ):
 
@@ -72,15 +72,20 @@ class MobileIOUpdater:
         with self._queue_lock:
             self._queued_calls.append((fn, args, kwargs))
 
-    def _switch_layout(self, state_cls):
-        print(f'Sending layout to Mobile IO: "{self.layouts[state_cls]}"')
-        self.m.send_layout(layout_file=str(self.layouts[state_cls]))
-        self.active_parser = self.parsers[state_cls]
+    def switch_layout(self, key):
+        """Send the layout for ``key`` (a controller state class or a ``MobileIOModes`` member) and parse with its parser.
+
+        Runs on the main thread: call it from a parser to change layouts on a button press.
+        """
+        print(f'Sending layout to Mobile IO: "{self.layouts[key]}"')
+        self.m.send_layout(layout_file=str(self.layouts[key]))
+        self.active_parser = self.parsers[key]
 
     # Runs when base changes state
     def base_transition_handler(self, controller: TreadedBaseController, new_state: ControllerState):
-        if isinstance(new_state, tuple(self.layouts.keys())):
-            self._queue(self._switch_layout, type(new_state))
+        # Layouts can also be keyed by a MobileIOModes member, which only a parser switches to
+        if isinstance(new_state, tuple(k for k in self.layouts if isinstance(k, type))):
+            self._queue(self.switch_layout, type(new_state))
 
         match new_state:
             case TreadyHomingState():
@@ -194,13 +199,16 @@ def update_startup_mode(m: MobileIO):
     return (TreadyInputs(quit=quit, override_startup=override_startup),)
 
 
-def update_drive_mode(m: MobileIO):
-    # Drive buttons, joysticks, and sliders
+def update_drive_mode(m: MobileIO, rear_up_btn: int | None = 3, flatten_btn: int | None = 4):
+    """Parse the standard drive layout.
+
+    Layouts that reuse buttons 3/4 for something else pass ``None`` for ``rear_up_btn``/``flatten_btn``.
+    """
     mapping = {
         "reset_pose_btn": 1,
         "torque_btn": 2,
-        "rear_up_btn": 3,
-        "flatten_btn": 4,
+        "rear_up_btn": rear_up_btn,
+        "flatten_btn": flatten_btn,
         "height_up_btn": 5,
         "recenter_btn": 6,
         "height_down_btn": 7,
@@ -252,7 +260,7 @@ def update_drive_mode(m: MobileIO):
                 torque_toggle=(m.get_button_diff(mapping["torque_btn"]) != 0.0),
             ),
         )
-    if m.get_button_state(mapping["rear_up_btn"]):
+    if mapping["rear_up_btn"] is not None and m.get_button_state(mapping["rear_up_btn"]):
         return (
             TreadyInputs(
                 rear_up=True,
@@ -260,7 +268,7 @@ def update_drive_mode(m: MobileIO):
                 torque_toggle=(m.get_button_diff(mapping["torque_btn"]) != 0.0),
             ),
         )
-    if m.get_button_state(mapping["flatten_btn"]):
+    if mapping["flatten_btn"] is not None and m.get_button_state(mapping["flatten_btn"]):
         return (
             TreadyInputs(
                 flatten_flippers=True,
