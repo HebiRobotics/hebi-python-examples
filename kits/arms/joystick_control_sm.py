@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import os
 from enum import Enum, auto
 import numpy as np
@@ -25,18 +27,20 @@ class ArmControlState(Enum):
 
 
 class ArmJoystickInputs:
-    def __init__(self, home: bool, delta_xyz, delta_rot_xyz, gripper_closed: bool):
+    def __init__(self, home: bool, delta_xyz, delta_rot_xyz, gripper_closed: bool | None = None, gripper_toggle: bool = False):
         self.home = home
-        self.delta_xyz: 'NDArray[np.float64]' = np.array(delta_xyz, dtype=np.float64)
-        self.delta_rot_xyz: 'NDArray[np.float64]' = np.array(delta_rot_xyz, dtype=np.float64)
+        self.delta_xyz: NDArray[np.float64] = np.array(delta_xyz, dtype=np.float64)
+        self.delta_rot_xyz: NDArray[np.float64] = np.array(delta_rot_xyz, dtype=np.float64)
+        # Send either: the wanted gripper state (None leaves it as it is), or one press that toggles it
         self.gripper_closed = gripper_closed
+        self.gripper_toggle = gripper_toggle
 
 
 class ArmJoystickControl:
     def __init__(
         self,
         arm: hebi.arm.Arm,
-        home_pose: 'Sequence[float] | NDArray[np.float64]',
+        home_pose: Sequence[float] | NDArray[np.float64],
         homing_time: float = 5.0,
         shoulder_flip_angle=-np.pi / 2,
         joint_limits=None,
@@ -78,7 +82,7 @@ class ArmJoystickControl:
     def send(self):
         self.arm.send()
 
-    def update(self, t_now: float, demo_input: 'Optional[ArmJoystickInputs]' = None):
+    def update(self, t_now: float, demo_input: Optional[ArmJoystickInputs] = None):
         if self.arm.update():
             self.have_feedback = True
 
@@ -113,7 +117,9 @@ class ArmJoystickControl:
 
             self.arm.set_goal(arm_goal)
 
-            if self.use_gripper:
+            if self.use_gripper and demo_input.gripper_toggle:
+                self.arm.end_effector.toggle()
+            elif self.use_gripper and demo_input.gripper_closed is not None:
                 gripper_closed = self.arm.end_effector.state == 1.0
                 if demo_input.gripper_closed and not gripper_closed:
                     self.arm.end_effector.close()
@@ -232,7 +238,7 @@ class ArmJoystickControl:
         self.transition_to(time(), self.state.EXIT)
 
 
-def setup_mobile_io(m: 'MobileIO'):
+def setup_mobile_io(m: MobileIO):
     m.resetUI()
     m.set_button_label(1, '⟲', blocking=False)
     m.set_button_label(2, '', blocking=False)
@@ -256,7 +262,7 @@ def setup_mobile_io(m: 'MobileIO'):
     m.set_snap(3, 0)
 
 
-def parse_mobile_feedback(m: 'MobileIO'):
+def parse_mobile_feedback(m: MobileIO):
     if not m.update(0.0):
         return None
 
