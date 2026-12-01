@@ -138,3 +138,152 @@ def test_base_pose_with_nan_orientation():
     )
     rpy = TreadedBase.pose.fget(stub)
     assert np.all(np.isfinite(rpy))
+
+
+# ---------------------------------------------------------------- joystick-arm demo parsing
+
+
+@pytest.fixture
+def arm_demo(fake_mobile_io):
+    """A MobileIOUpdater with the demo's drive and arm layouts, starting on the driving layout like Teleop does."""
+    from kits.tready.mobile_io_manager import MobileIOModes, MobileIOUpdater
+    from kits.tready.treaded_base import TreadyTeleopState
+    from kits.tready.treaded_base_arm_joystick_control import make_teleop_parsers
+
+    def build(use_gripper=False):
+        parse_drive, parse_arm = make_teleop_parsers(lambda key: updater.switch_layout(key), use_gripper)
+        updater = MobileIOUpdater(
+            fake_mobile_io, {TreadyTeleopState: ("drive.json", parse_drive), MobileIOModes.ARM: ("arm.json", parse_arm)}
+        )
+        updater.switch_layout(TreadyTeleopState)
+        fake_mobile_io.calls.clear()
+        return updater, lambda: updater.active_parser(fake_mobile_io), None
+
+    return build
+
+
+def _on_arm_layout(updater):
+    return updater.active_parser.__name__ == "parse_arm"
+
+
+def test_joystick_arm_torque_button_reaches_base_inputs(fake_mobile_io, arm_demo):
+    """The Torque button (b2) was never read by the joystick-arm demo, so torque mode could not be entered."""
+    _, parse, _ = arm_demo()
+    fake_mobile_io.press(b2=1)
+    base, arm = parse()
+    assert base.torque_mode and base.torque_toggle
+    assert any(name == "set_snap" for name, _ in fake_mobile_io.calls)
+    # Torque mode puts roll/pitch/etc on sliders 3-6: they must not drive the arm
+    fake_mobile_io.axes.update({3: 1.0, 4: 1.0, 5: 1.0, 6: 1.0})
+    _, arm = parse()
+    assert list(arm.delta_xyz) == [0, 0, 0] and list(arm.delta_rot_xyz) == [0, 0, 0]
+
+
+def test_joystick_arm_drive_layout_has_no_arm_controls(fake_mobile_io, arm_demo):
+    """On the driving layout only the Arm toggle is an arm control: translate, Z, wrist, rotate and Home do nothing."""
+    updater, parse, _ = arm_demo()
+    fake_mobile_io.axes.update({1: 0.3, 2: 0.4, 3: 0.5, 4: -0.25, 5: 0.1, 6: 0.2, 7: 1.0, 8: 1.0})
+    base, arm = parse()
+    assert base.flippers == [0.5, -0.25, 0.1, 0.2]
+    assert list(arm.delta_xyz) == [0, 0, 0] and list(arm.delta_rot_xyz) == [0, 0, 0]
+    fake_mobile_io.press(b1=1)
+    base, arm = parse()
+    assert base.home and not arm.home
+    assert not _on_arm_layout(updater)
+
+
+def test_joystick_arm_button_swaps_layouts_and_moves_controls_to_arm(fake_mobile_io, arm_demo):
+    from kits.tready.treaded_base_arm_joystick_control import ARM_ROTATE_SCALE, ARM_WRIST_SCALE, ARM_XYZ_SCALE
+
+    updater, parse, _ = arm_demo()
+    fake_mobile_io.press(b3=1)
+    fake_mobile_io.axes.update({1: 0.3, 2: 0.4, 3: -1.0, 4: 1.0, 7: 0.5, 8: -0.5})
+    parse()
+    assert _on_arm_layout(updater)
+    assert any(name == "send_layout" for name, _ in fake_mobile_io.calls)
+    fake_mobile_io.press()  # the next sample: the Arm press is no longer new
+    base, arm = parse()
+    # The base holds still: no motion, no flipper sliders, no Home
+    assert base.flippers == [0.0] * 4 and base.base_motion.x == 0 and base.base_motion.rz == 0 and not base.home
+    # Slider 4 is Z, slider 3 is Wrist, the right joystick translates, the left joystick rotates
+    assert list(arm.delta_xyz) == pytest.approx([-0.5 * ARM_XYZ_SCALE, -0.5 * ARM_XYZ_SCALE, ARM_XYZ_SCALE])
+    assert list(arm.delta_rot_xyz) == pytest.approx([0.4 * ARM_ROTATE_SCALE, -0.3 * ARM_ROTATE_SCALE, -ARM_WRIST_SCALE])
+    # Home is the arm's, and the Quit button still reaches the base
+    fake_mobile_io.press(b1=1)
+    base, arm = parse()
+    assert arm.home and not base.home
+    fake_mobile_io.press(b8=1)
+    assert parse()[0].quit
+    # Switching back sends the driving layout and releases the arm
+    fake_mobile_io.press(b3=0, b1=0, b8=0)  # the new layout resets the toggles
+    fake_mobile_io.press(b3=1)  # the Drive button, which is also button 3
+    fake_mobile_io.calls.clear()
+    base, arm = parse()
+    assert not _on_arm_layout(updater)
+    assert any(name == "send_layout" for name, _ in fake_mobile_io.calls)
+    assert list(arm.delta_xyz) == [0, 0, 0]
+
+
+def test_joystick_arm_layout_unavailable_in_torque_mode(fake_mobile_io, arm_demo):
+    updater, parse, _ = arm_demo()
+    fake_mobile_io.press(b2=1, b3=1)
+    base, arm = parse()
+    assert base.torque_mode and not _on_arm_layout(updater)
+    assert not any(name == "send_layout" for name, _ in fake_mobile_io.calls)
+    assert list(arm.delta_xyz) == [0, 0, 0]
+
+
+def test_joystick_arm_transition_back_to_teleop_returns_to_driving_layout(fake_mobile_io, arm_demo):
+    """After an E-stop or disconnect the base re-sends the Teleop layout: the arm layout must not stay selected."""
+    from kits.tready.treaded_base import TreadyTeleopState
+
+    updater, parse, _ = arm_demo()
+    fake_mobile_io.press(b3=1)
+    parse()
+    assert _on_arm_layout(updater)
+    updater.switch_layout(TreadyTeleopState)  # what base_transition_handler queues
+    assert not _on_arm_layout(updater)
+
+
+def test_joystick_arm_gripper_state_held_across_layouts(fake_mobile_io, arm_demo):
+    updater, parse, _ = arm_demo(use_gripper=True)
+    assert not parse()[1].gripper_closed
+    fake_mobile_io.press(b3=1)  # Arm: enter the arm layout
+    assert not parse()[1].gripper_closed and _on_arm_layout(updater)
+    fake_mobile_io.press(b4=1)  # close the gripper
+    assert parse()[1].gripper_closed
+    fake_mobile_io.press(b3=0)
+    fake_mobile_io.press(b3=1)  # Drive
+    assert parse()[1].gripper_closed and not _on_arm_layout(updater)
+    fake_mobile_io.press(b4=0)  # the new layout resets the toggles, but the gripper stays closed
+    assert parse()[1].gripper_closed
+    fake_mobile_io.calls.clear()
+    fake_mobile_io.press(b3=0)
+    fake_mobile_io.press(b3=1)  # back into the arm layout: the Gripper toggle shows the held state
+    assert parse()[1].gripper_closed and _on_arm_layout(updater)
+    assert ("set_button_output", (4, 1)) in fake_mobile_io.calls
+    fake_mobile_io.press(b4=1)  # first tap on the reset toggle opens it again
+    assert not parse()[1].gripper_closed
+
+
+def test_joystick_arm_without_gripper_ignores_gripper_button(fake_mobile_io, arm_demo):
+    updater, parse, _ = arm_demo()
+    fake_mobile_io.press(b3=1)
+    parse()
+    fake_mobile_io.press(b4=1)
+    assert not parse()[1].gripper_closed and _on_arm_layout(updater)
+
+
+def test_joystick_arm_speed_limits_are_slow():
+    """A coworker reported a rapid rotation of the arm into a flipper from the rotate joystick."""
+    from kits.tready.treaded_base_arm_joystick_control import ARM_ROTATE_SCALE, ARM_WRIST_SCALE, ARM_XYZ_SCALE
+
+    assert ARM_XYZ_SCALE <= 0.1 and ARM_ROTATE_SCALE <= 0.25 and ARM_WRIST_SCALE <= 0.4
+
+
+def test_arm_home_position_is_centred():
+    """Arm CoM and end effector sit on the arm's centreline at about J1=0.14 rad (computed from the arm HRDF)."""
+    import hebi
+
+    cfg = hebi.config.load_config(str(CONFIG_DIR / "tready-arm-A-2240-06G.cfg.yaml"))
+    assert abs(cfg.user_data["home_position"][0] - 0.14) < 0.03

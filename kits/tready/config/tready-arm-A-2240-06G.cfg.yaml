@@ -9,8 +9,8 @@ gains:
 
 user_data:
   # Default seed positions for doing inverse kinematics
-  ik_seed_pos:   [ 0.30,  1.2,  2.2,  2.9, -1.57, 0]
-  home_position: [ 0.30,  1.2,  2.2,  2.9, -1.57, 0]
+  ik_seed_pos:   [ 0.14,  1.2,  2.2,  2.9, -1.57, 0]
+  home_position: [ 0.14,  1.2,  2.2,  2.9, -1.57, 0]
 
   homing_time: 5.0            # s
   trajectory_duration: 1.0    # s

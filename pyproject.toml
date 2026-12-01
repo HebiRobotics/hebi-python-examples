@@ -1,0 +1,11 @@
+[project]
+name = "hebi-python-examples"
+version = "0.1.0"
+description = "Example demos and kit code using the HEBI Python API"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "hebi-py==2.16.3",
+    "matplotlib>=3.11.2",
+    "scipy>=1.17.1",
+]
