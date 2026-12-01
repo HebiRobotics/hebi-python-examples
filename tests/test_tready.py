@@ -287,3 +287,46 @@ def test_arm_home_position_is_centred():
 
     cfg = hebi.config.load_config(str(CONFIG_DIR / "tready-arm-A-2240-06G.cfg.yaml"))
     assert abs(cfg.user_data["home_position"][0] - 0.14) < 0.03
+
+
+def fake_ar_arm(targets, goals):
+    """Enough of a hebi arm for ArmMobileIOControl: records the IK targets and goals it is asked for."""
+    return SimpleNamespace(
+        size=6,
+        update=lambda: True,
+        ik_target_xyz_so3=lambda seed, xyz, rot: targets.append(np.array(xyz)) or np.zeros(6),
+        set_goal=goals.append,
+        last_feedback=SimpleNamespace(position_command=np.zeros(6), position=np.zeros(6)),
+        pending_command=SimpleNamespace(led=SimpleNamespace(color=None)),
+    )
+
+
+def fake_gripper(state):
+    gripper = SimpleNamespace(state=state)
+    gripper.close = lambda: setattr(gripper, "state", 1.0)
+    gripper.open = lambda: setattr(gripper, "state", 0.0)
+    gripper.toggle = lambda: setattr(gripper, "state", 1.0 - gripper.state)
+    return gripper
+
+
+def test_ar_arm_held_input_does_not_move_an_arm_that_is_tracking():
+    """The AR demo's idle input didn't lock the arm: in teleop it tracked the placeholder phone pose. It was sent
+    whenever a layout was unconfirmed."""
+    from kits.arms.ar_control_sm import ArmControlState, ArmMobileIOControl
+    from kits.tready.treaded_base_arm_io_control import IDLE_ARM_INPUTS
+
+    targets, goals = [], []
+    gripper = fake_gripper(1.0)
+    ctrl = ArmMobileIOControl(fake_ar_arm(targets, goals), gripper)
+    ctrl.state = ArmControlState.TELEOP
+    ctrl.phone_xyz_home, ctrl.phone_rot_home = np.array([0.8, 0.4, 1.2]), np.eye(3)
+    ctrl.last_locked_xyz, ctrl.last_locked_rot = np.array([0.5, 0.0, 0.0]), np.eye(3)
+    ctrl.last_locked_seed = np.zeros(6)
+    targets.clear()
+    goals.clear()
+    for _ in range(3):
+        ctrl.update(ctrl.last_cmd_t + 0.01, IDLE_ARM_INPUTS)
+    assert ctrl.state is ArmControlState.IDLE
+    assert targets == [], "no new target was computed"
+    assert len(goals) == 1, "just the goal that holds where it is"
+    assert gripper.state == 1.0, "the gripper is left alone"

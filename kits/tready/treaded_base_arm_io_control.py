@@ -34,8 +34,9 @@ if typing.TYPE_CHECKING:
 
 
 def idle_arm_inputs():
-    # Inputs that cause no arm behavior; sent while the Mobile IO is connected but has no arm controls
-    return ArmMobileIOInputs(phone_pos=np.zeros(3), phone_rot=np.eye(3))
+    # Sent while the Mobile IO is connected but the arm controls mustn't be used. The pose is a placeholder, so this must
+    # lock the arm: an unlocked arm would track it
+    return ArmMobileIOInputs(phone_pos=np.zeros(3), phone_rot=np.eye(3), lock_toggle=True, locked=True, gripper_closed=None)
 
 
 IDLE_ARM_INPUTS = idle_arm_inputs()
