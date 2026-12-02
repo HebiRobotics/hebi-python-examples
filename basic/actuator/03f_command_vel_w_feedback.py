@@ -37,7 +37,7 @@ while t < duration:
     t = time() - start
 
     # Command a velocity that counters the measured angular velocity around the z-axis (same axis as the output)
-    group_command.velocity = group_feedback.gyro[:, 2]
+    group_command.velocity = -group_feedback.gyro[:, 2]
     group.send_command(group_command)
 
 # Stop logging. `log_file` contains the contents of the file
