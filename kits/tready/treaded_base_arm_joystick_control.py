@@ -34,6 +34,7 @@ from .tready_utils import wait_for_mobile_io
 import typing
 
 if typing.TYPE_CHECKING:
+    from typing import Callable
     from hebi._internal.mobile_io import MobileIO
 
 
@@ -84,17 +85,17 @@ def parse_arm(m: MobileIO):
     return TreadyInputs(quit=bool(m.get_button_state(QUIT_BTN))), parse_arm_controls(m)
 
 
-def make_teleop_layout_configs(drive_layout: Path, arm_layout: Path):
+def make_teleop_layout_configs(drive_layout: Path, arm_layout: Path, gripper_ring: Callable | None = None):
     """The layout configs for driving and for the arm, which swap with the Arm / Drive button (b3).
 
     The driving layout only has the Arm button for the arm. The arm layout has every arm control and holds the base
     still. Button 3 is a toggle on both layouts, so a brief tap is not missed, and a new layout starts with its toggles
     off, so each press is a rising edge. The Gripper button is momentary: each press toggles the gripper, so sending a
-    layout again can't move it.
+    layout again can't move it. ``gripper_ring`` says whether to light its ring.
     """
     return {
         TreadyTeleopState: LayoutConfig(drive_layout, parse_drive, drive_switch),
-        MobileIOModes.ARM: LayoutConfig(arm_layout, parse_arm, arm_switch),
+        MobileIOModes.ARM: LayoutConfig(arm_layout, parse_arm, arm_switch, gripper_ring),
     }
 
 
@@ -137,9 +138,12 @@ if __name__ == "__main__":
     teleop_layout = "TreadwardJoystickArmController.json"
     arm_layout = "TreadwardJoystickArmControlsGripperController.json" if use_gripper else "TreadwardJoystickArmControlsController.json"
 
+    def gripper_ring():
+        return {GRIPPER_BTN: arm.end_effector.state == 1.0}
+
     mio_demo_config = {
         TreadyStartupState: (layout_dir / "TreadwardStartupController.json", arm_update_startup_mode),
-        **make_teleop_layout_configs(layout_dir / teleop_layout, layout_dir / arm_layout),
+        **make_teleop_layout_configs(layout_dir / teleop_layout, layout_dir / arm_layout, gripper_ring if use_gripper else None),
     }
     updater = MobileIOUpdater(
         m,

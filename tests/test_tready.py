@@ -164,6 +164,8 @@ class FakeTablet:
         self.sent = []  # ("layout", name), ("led", color), or ("cmd", None)
         self.confirms, self.online = True, True
         self.axes, self.buttons, self.prev = {}, {}, {}
+        self.rings = []  # (button, value) for each ring the tablet was told to set
+        self.acks_rings = True
         self.texts = []  # the text display's contents in each layout sent
         self.colors = []  # the LED widgets' colors in each layout sent
         tablet = self
@@ -174,7 +176,10 @@ class FakeTablet:
                 return True
 
             def send_command_with_acknowledgement(self, cmd, *args):
-                return self.send_command(cmd)
+                self.send_command(cmd)
+                rings = [(i, int(cmd.io.e.get_int(i)[0])) for i in range(1, 9) if cmd.io.e.has_int(i)[0]]
+                tablet.rings.extend(rings)
+                return tablet.acks_rings or not rings
 
             def send_layout(self, layout_file=None, layout=None, timeout_ms=None):
                 display = next(w for w in layout if w["type"] == "text display")
@@ -239,6 +244,7 @@ class ArmDemo:
             make_teleop_layout_configs(
                 copy_layout(directory, "drive.json", "TreadwardJoystickArmController.json"),
                 copy_layout(directory, "arm.json", f"TreadwardJoystickArmControls{'Gripper' if use_gripper else ''}Controller.json"),
+                (lambda: {4: self.gripper.state == 1.0}) if use_gripper else None,
             ),
             quit_button=8,
             other_idle_inputs=(ArmJoystickInputs.idle(),),
@@ -569,6 +575,61 @@ def test_gripper_toggles_once_per_press_and_only_from_a_press(gripper_demo):
     demo.tablet.press(b4=1)
     demo.poll()
     assert demo.gripper.state == 0.0
+
+
+def test_gripper_ring_shows_the_gripper_state(gripper_demo):
+    demo = gripper_demo
+    demo.to_arm()
+    demo.poll()
+    assert demo.tablet.rings == [(4, 0)]
+    demo.tablet.rings.clear()
+    demo.tablet.press(b4=1)
+    demo.poll()
+    demo.tablet.press(b4=0)
+    demo.poll()
+    demo.poll()
+    assert demo.tablet.rings == [(4, 1)], "sent once per change"
+    # A layout that is sent again has no lit rings
+    demo.tablet.rings.clear()
+    demo.enter("TreadyTeleopState")
+    demo.poll()
+    assert demo.tablet.rings == [(4, 1)]
+    # The ring follows the gripper itself, whatever moved it
+    demo.tablet.rings.clear()
+    demo.gripper.open()
+    demo.poll()
+    demo.poll()
+    assert demo.tablet.rings == [(4, 0)]
+    # Not left in MobileIO's command: later sends, and other layouts, don't carry it
+    demo.tablet.rings.clear()
+    demo.updater.voltage = 33.0
+    demo.poll()
+    demo.tap_switch()
+    demo.poll()
+    assert demo.showing == "drive.json" and demo.tablet.rings == []
+
+
+def test_unacknowledged_gripper_ring_is_retried(gripper_demo):
+    demo = gripper_demo
+    demo.tablet.acks_rings = False
+    demo.to_arm()
+    demo.tablet.rings.clear()
+    for _ in range(10):
+        demo.poll()
+    assert len(demo.tablet.rings) <= 1, "retries are rate limited"
+    demo.tablet.acks_rings = True
+    demo.tablet.rings.clear()
+    demo.poll(dt=demo.updater.LAYOUT_RETRY_S)
+    demo.poll()
+    assert demo.tablet.rings == [(4, 0)]
+
+
+def test_joystick_arm_without_gripper_sends_no_ring(demo):
+    demo.to_arm()
+    demo.tablet.press(b4=1)
+    demo.poll()
+    demo.poll()
+    assert demo.tablet.rings == []
 
 
 def test_gripper_button_is_momentary():

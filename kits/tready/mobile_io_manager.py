@@ -58,6 +58,7 @@ class LayoutConfig:
     layout_path: str | Path | None  # None keeps the current UI and only switches the parser
     parser: Callable[[MobileIO], tuple]
     switch: Callable[[MobileIO], object] | None = None
+    button_outputs: Callable[[], Mapping[int, bool]] | None = None  # which button rings should be lit
 
 
 def is_released(m: MobileIO, widgets: list[dict]) -> bool:
@@ -138,10 +139,11 @@ class MobileIOUpdater:
         # Main thread only
         self.active_key = None  # the layout the tablet last confirmed
         self._wanted_key = None  # a layout it hasn't confirmed yet
-        self._retry_at = 0.0  # when an unacknowledged layout may be sent again
+        self._retry_at = 0.0  # when an unacknowledged layout or button ring may be sent again
         self._held_since: float | None = None  # set while waiting for the controls to be released
         self._no_feedback_since: float | None = None
         self._sent_status: tuple[str, str] | None = None  # (text, LED color)
+        self._sent_outputs: dict[int, bool] = {}
 
     # ------------------------------------------------------------------ main thread
 
@@ -168,6 +170,8 @@ class MobileIOUpdater:
                 return
             print("[mobileIO] " + msg)
             self._sent_status = (msg, color)
+            # A new layout clears the button rings: send them again
+            self._sent_outputs = {}
             self._retry_at = 0.0
             self._held_since = monotonic()
         self.active_key, self._wanted_key = self._wanted_key, None
@@ -182,9 +186,24 @@ class MobileIOUpdater:
             msg += "\nCenter the sticks, release the buttons and turn Torque off to continue"
         return msg, color
 
+    def _flush_button_outputs(self):
+        if self.active_key is None or self._wanted_key is not None or self._no_feedback_since is not None:
+            return
+        layout_config = self.layout_configs[self.active_key]
+        if layout_config.button_outputs is None or monotonic() < self._retry_at:
+            return
+        for button, lit in layout_config.button_outputs().items():
+            if self._sent_outputs.get(button) == lit:
+                continue
+            if self.m.set_button_output(button, int(lit)):
+                self._sent_outputs[button] = lit
+            else:
+                self._retry_at = monotonic() + self.LAYOUT_RETRY_S
+
     def flush(self):
         """Send any pending layout, axis labels, status text and LED color to the Mobile IO."""
         self._flush_layout()
+        self._flush_button_outputs()
 
         with self._lock:
             labels, self._pending_axis_labels = self._pending_axis_labels, {}
