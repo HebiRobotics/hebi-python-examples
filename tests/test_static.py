@@ -2,11 +2,11 @@
 
 import ast
 import importlib.util
+import io
 import re
+import tokenize
 
 import hebi
-import pytest
-
 from conftest import REPO_ROOT
 
 KITS = REPO_ROOT / "kits"
@@ -56,6 +56,38 @@ def test_arm_demos_parse_before_python_3_12():
         if pattern.search(line)
     ]
     assert not offenders
+
+
+def _nested_fstring_quotes(source: str) -> list[int]:
+    """Lines where a string inside an f-string reuses the f-string's quote (PEP 701, Python 3.12+)."""
+    if not hasattr(tokenize, "FSTRING_START"):  # running on < 3.12: compile() already rejects them
+        return []
+    quotes, lines = [], []
+    for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+        if tok.type in (tokenize.STRING, tokenize.FSTRING_START):
+            quote = tok.string.lstrip("rRbBuUfF")[:3]
+            quote = quote if quote in ('"""', "'''") else quote[0]
+            if quotes and quotes[-1] == quote:
+                lines.append(tok.start[0])
+            if tok.type == tokenize.FSTRING_START:
+                quotes.append(quote)
+        elif tok.type == tokenize.FSTRING_END:
+            quotes.pop()
+    return lines
+
+
+def test_kits_parse_on_python_3_11():
+    """The demos support Python 3.11+: no PEP 695 generics/type aliases, no PEP 701 f-string quote reuse."""
+    offenders = []
+    for path in sorted(KITS.rglob("*.py")):
+        source = path.read_text()
+        rel = path.relative_to(REPO_ROOT)
+        try:
+            ast.parse(source, filename=str(path), feature_version=(3, 11))
+        except SyntaxError as e:
+            offenders.append(f"{rel}:{e.lineno}: {e.msg}")
+        offenders += [f"{rel}:{line}: f-string reuses its quote" for line in _nested_fstring_quotes(source)]
+    assert not offenders, "\n".join(offenders)
 
 
 def test_ar_arm_demo_works_with_older_scipy():
