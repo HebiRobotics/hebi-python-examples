@@ -1,23 +1,22 @@
-from time import time, sleep
 import datetime
-from os.path import join, dirname, abspath
+from os.path import abspath, dirname, join
+from time import sleep, time
 
 import hebi
 
+from .mobile_io_manager import (
+    MobileIOModes,
+    MobileIOUpdater,
+    update_drive_mode,
+    update_startup_mode,
+)
 from .treaded_base_core import (
     TreadedBase,
     TreadedBaseConfig,
     TreadedBaseControl,
     TreadyInputs,
 )
-from .mobile_io_manager import (
-    MobileIOUpdater,
-    MobileIOModes,
-    update_startup_mode,
-    update_drive_mode,
-)
-
-from .tready_utils import wait_for_mobile_io, try_create_base_group
+from .tready_utils import try_create_base_group, wait_for_mobile_io
 
 
 def update_inputs(base_inputs: "TreadyInputs | None" = None):

@@ -1,21 +1,22 @@
 from __future__ import annotations
 
-import os
-from enum import Enum, auto
-import numpy as np
-from scipy.spatial.transform import Rotation as R
-from time import time, sleep
 import argparse
+import os
+import sys
+import typing
+from enum import Enum, auto
+from time import sleep, time
 
 import hebi
+import numpy as np
 from hebi.util import create_mobile_io
-
-import typing
+from scipy.spatial.transform import Rotation as R
 
 if typing.TYPE_CHECKING:
-    from typing import Sequence, Optional
-    from numpy.typing import NDArray
+    from collections.abc import Sequence
+
     from hebi._internal.mobile_io import MobileIO
+    from numpy.typing import NDArray
 
 
 class ArmControlState(Enum):
@@ -87,7 +88,7 @@ class ArmJoystickControl:
     def send(self):
         self.arm.send()
 
-    def update(self, t_now: float, demo_input: Optional[ArmJoystickInputs] = None):
+    def update(self, t_now: float, demo_input: ArmJoystickInputs | None = None):
         if self.arm.update():
             self.have_feedback = True
 
@@ -198,7 +199,7 @@ class ArmJoystickControl:
             self.arm.FK(pos_curr, xyz_out=self.xyz_curr, orientation_out=self.rot_curr)
         except ValueError:
             print(self.namespace + f'ERROR: Cannot compute FK with input position: {pos_curr}')
-            exit()
+            sys.exit()
 
         # joint_target can be invalid if it was read before the first feedback arrived: resync it
         if not np.all(np.isfinite(self.joint_target)):
@@ -224,7 +225,7 @@ class ArmJoystickControl:
 
         try:
             joint_target = self.arm.ik_target_xyz_so3(self.joint_target, arm_xyz_target, arm_rot_target.as_matrix())
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - any IK failure: hold position
             print(self.namespace + f'IK failed ({e}), holding position')
             return None
 

@@ -3,36 +3,34 @@ from __future__ import annotations
 
 import datetime
 import sys
+import typing
 from pathlib import Path
 
 import hebi
 
-from .tready_utils import wait_for_mobile_io
-
 from ..camera.camera import HebiCamera
 from ..camera.pan_tilt_mast import (
     CameraMast,
-    MastController,
-    CameraMastStartupState,
-    CameraMastFaultState,
     CameraMastExitState,
+    CameraMastFaultState,
+    CameraMastStartupState,
+    MastController,
     MastInputs,
 )
+from .treaded_base import TreadedBase, TreadyInitialState, TreadyStartupState, TreadyTeleopState
 from .treaded_base_core import (
     TreadedBaseController,
     TreadyEStopState,
     TreadyExitState,
 )
-from .treaded_base import TreadedBase, TreadyInitialState, TreadyStartupState, TreadyTeleopState
-
-import typing
+from .tready_utils import wait_for_mobile_io
 
 if typing.TYPE_CHECKING:
     from hebi._internal.mobile_io import MobileIO
 
 
 if __name__ == "__main__":
-    from .mobile_io_manager import MobileIOUpdater, update_startup_mode, update_drive_mode
+    from .mobile_io_manager import MobileIOUpdater, update_drive_mode, update_startup_mode
 
     def update_camera_drive_mode(m: MobileIO):
         base_inputs = update_drive_mode(m)[0]
