@@ -222,26 +222,15 @@ def update_drive_mode(m: MobileIO, rear_up_btn: int | None = 3, flatten_btn: int
     }
 
     def change_to_torque_mode(m: MobileIO):
+        # Not acknowledged: waiting here would stall the input loop. A lost send leaves a slider in the wrong mode.
         axis_vals = [0, -0.5, 1, 1]
         for i in range(3, 7):
-            if not m.set_snap(i, np.nan):
-                print(f"Failed to set snap for axis {i}")
-            if not m.set_axis_value(i, axis_vals[i - 3]):
-                print(f"Failed to set axis value for axis {i}")
+            m.set_snap(i, np.nan, blocking=False)
+            m.set_axis_value(i, axis_vals[i - 3], blocking=False)
 
-    def change_to_velocity_mode(m: MobileIO):
-        for i in range(3, 7):
-            if not m.set_snap(i, 0):
-                print(f"Failed to set snap for axis {i}")
-        m.set_axis_label(mapping["front_left_slider"], "FL", blocking=False)
-        m.set_axis_label(mapping["front_right_slider"], "FR", blocking=False)
-        m.set_axis_label(mapping["back_left_slider"], "BL", blocking=False)
-        m.set_axis_label(mapping["back_right_slider"], "BR", blocking=False)
-
+    # Leaving torque mode needs nothing: the base re-enters Teleop, which sends the layout again with its snaps and labels
     if m.get_button_diff(mapping["torque_btn"]) == 1:
         change_to_torque_mode(m)
-    elif m.get_button_diff(mapping["torque_btn"]) == -1:
-        change_to_velocity_mode(m)
     if m.get_button_state(mapping["quit_demo_btn"]):
         return (TreadyInputs(quit=True),)
     if m.get_button_state(mapping["reset_pose_btn"]):
