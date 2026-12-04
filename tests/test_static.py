@@ -97,12 +97,12 @@ def test_ar_arm_demo_works_with_older_scipy():
         assert not any(isinstance(n, ast.keyword) and n.arg == "scalar_first" for n in ast.walk(tree)), path
 
 
-def test_treadward_control_selector_fallback_exists():
-    """A8: with no payload found, the selector launched kits.tready.smart_treadward_control, which doesn't exist."""
+def test_treadward_control_selector_targets_exist():
+    """With no payload found, the selector launched kits.tready.smart_treadward_control, which doesn't exist."""
     tree = ast.parse((KITS / "tready" / "treadward_control_selector.py").read_text())
     modules = [
-        node.value.value
+        node.value
         for node in ast.walk(tree)
-        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "default_controller" for t in node.targets)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and re.fullmatch(r"kits(\.\w+)+", node.value)
     ]
     assert modules and all(importlib.util.find_spec(m) is not None for m in modules), modules
