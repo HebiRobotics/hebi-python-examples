@@ -6,7 +6,6 @@ from pathlib import Path
 import hebi
 import numpy as np
 import pytest
-
 from conftest import REPO_ROOT, unique_family
 
 ARMS_CONFIG = REPO_ROOT / "kits" / "arms" / "config"
@@ -29,6 +28,38 @@ def run_until(predicate, step, timeout_s=5.0):
         if predicate():
             return True
     return False
+
+
+# The arm controllers run their own control thread (Controller.start()/stop()). Imitated modules report
+# the M-stop as pressed, so tests drive it with this flag instead.
+@pytest.fixture(autouse=True)
+def no_mstop(monkeypatch):
+    monkeypatch.setattr(hebi.arm.Arm, "m_stopped", property(lambda self: getattr(self, "test_mstop", False)))
+
+
+def wait_for(ctrl, cls, timeout_s=5.0, feed=None):
+    deadline = time.time() + timeout_s
+    while time.time() < deadline and not isinstance(ctrl.state, cls):
+        if feed is not None:
+            ctrl.receive_inputs(feed())
+        time.sleep(0.02)
+    return isinstance(ctrl.state, cls)
+
+
+@pytest.fixture
+def started():
+    """Stops every controller passed to it at the end of the test."""
+    controllers = []
+
+    def start(ctrl):
+        controllers.append(ctrl)
+        ctrl.start()
+        return ctrl
+
+    yield start
+    for ctrl in controllers:
+        if ctrl.running:
+            ctrl.stop()
 
 
 # ---------------------------------------------------------------- joystick_control_sm
@@ -113,14 +144,13 @@ def test_ar_main_parser_buttons(fake_mobile_io):
 # ---------------------------------------------------------------- ex_leader_follower
 
 
-def test_leader_follower_idle_holds(imitation, lookup):
-    """A1: Idle re-commands the follower with add_waypoint(position=...) and no `t`.
-    Also, the first update with no Mobile IO input read an attribute that was never set."""
-    from kits.arms.ex_leader_follower import FollowerControlState, LeaderFollowerControl, LeaderFollowerInputs
+def test_leader_follower_idle_holds(imitation, lookup, started):
+    """Idle held the follower with add_waypoint(position=...) and no `t`; reusing one config object for both
+    arms raised KeyError (create_from_config consumes its plugin entries)."""
+    from kits.arms import ex_leader_follower as lf
 
-    # One config object per arm: create_from_config consumes the config's plugin entries.
-    leader_cfg = hebi.config.load_config(str(ARMS_CONFIG / "A-2085-06.cfg.yaml"))
-    follower_cfg = hebi.config.load_config(str(ARMS_CONFIG / "A-2085-06.cfg.yaml"))
+    leader_cfg = hebi.config.load_config(str(ARMS_CONFIG / "ex_leader_follower_leader.cfg.yaml"))
+    follower_cfg = hebi.config.load_config(str(ARMS_CONFIG / "ex_leader_follower.cfg.yaml"))
     leader_family, follower_family = unique_family("leader"), unique_family("follower")
     imitation([(f, n) for f in (leader_family, follower_family) for n in leader_cfg.names])
     leader_cfg.families = [leader_family]
@@ -128,11 +158,8 @@ def test_leader_follower_idle_holds(imitation, lookup):
     leader = hebi.arm.create_from_config(leader_cfg, lookup)
     follower = hebi.arm.create_from_config(follower_cfg, lookup)
 
-    ctrl = LeaderFollowerControl(leader, follower, home_pose=HOME, homing_time=0.3)
-    ctrl.update(time.time(), None)  # no Mobile IO sample yet
-
-    assert run_until(lambda: ctrl.state is FollowerControlState.IDLE, lambda t: ctrl.update(t, LeaderFollowerInputs()))
-    ctrl.update(time.time(), LeaderFollowerInputs())
+    ctrl = started(lf.LeaderFollowerController(follower, leader, home_position=follower_cfg.user_data["home_position"]))
+    assert wait_for(ctrl, lf.LFIdleState, feed=lf.LeaderFollowerInputs)
     assert follower.trajectory is not None
 
 
