@@ -92,7 +92,9 @@ def test_kits_parse_on_python_3_11():
 
 def test_ar_arm_demo_works_with_older_scipy():
     """A15: Rotation.from_quat(scalar_first=...) needs scipy >= 1.14 and raises TypeError before that."""
-    assert "scalar_first" not in (KITS / "tready" / "tready_arm_io_control.py").read_text()
+    for path in ["tready/treaded_base_arm_io_control.py", "camera/pan_tilt_mast.py", "arms/ar_control_sm.py"]:
+        tree = ast.parse((KITS / path).read_text())
+        assert not any(isinstance(n, ast.keyword) and n.arg == "scalar_first" for n in ast.walk(tree)), path
 
 
 def test_treadward_control_selector_fallback_exists():

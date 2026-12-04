@@ -225,9 +225,9 @@ def test_base_pose_with_nan_orientation():
 
 
 def disconnected_state():
-    from kits.tready.treaded_base_core import TreadyDisconnectedState
+    from kits.common.state_machine import DisconnectedState
 
-    return TreadyDisconnectedState
+    return DisconnectedState
 
 
 def poll_updater(updater, m):
@@ -364,6 +364,13 @@ class ArmDemo:
     @property
     def showing(self):
         return self.updater.layout_configs[self.updater.active_key].layout_path.name
+
+
+def fake_gripper(state):
+    gripper = SimpleNamespace(state=state)
+    gripper.toggle = lambda: setattr(gripper, "state", 1.0 - gripper.state)
+    gripper.open = lambda: setattr(gripper, "state", 0.0)
+    return gripper
 
 
 def assert_no_motion(inputs):
@@ -721,12 +728,88 @@ def test_joystick_arm_without_gripper_sends_no_ring(demo):
         ("TreadwardJoystickArmControlsController.json", "b3"),
         ("TreadwardJoystickArmControlsGripperController.json", "b3"),
         ("TreadwardJoystickArmControlsGripperController.json", "b4"),
+        ("TreadwardARArmController.json", "b4"),
     ],
 )
 def test_switch_and_gripper_buttons_are_momentary(layout_name, channel):
     """The switch buttons act on release, which a toggle can't signal, and each Gripper press must be an edge."""
     layout = json.loads((CONFIG_DIR / "layouts" / layout_name).read_text(encoding="utf-8"))
     assert next(w for w in layout if w["channels"] == [channel])["parameters"]["mode"] == "momentary"
+
+
+def test_ar_gripper_toggles_per_press_and_a_new_layout_leaves_it(monkeypatch, tmp_path):
+    """The AR layout's Gripper was a toggle: a layout sent again reset it, and the demo then opened the gripper."""
+    from kits.arms.ar_control_sm import ArmMobileIOInputs
+    from kits.arms.arm_controller import ArmController
+    from kits.tready import mobile_io_manager as mm
+    from kits.tready import treaded_base_arm_io_control as demo
+    from kits.tready.treaded_base import TreadyTeleopState
+
+    now = [1000.0]
+    monkeypatch.setattr(mm, "monotonic", lambda: now[0])
+    tablet = FakeTablet()
+    # The fake tablet reports no phone pose
+    monkeypatch.setattr(type(tablet.m), "position", property(lambda self: np.zeros(3)), raising=False)
+    monkeypatch.setattr(demo, "phone_rotation", lambda m: np.eye(3))
+    gripper = fake_gripper(0.0)
+    gripper.close = lambda: setattr(gripper, "state", 1.0)
+    ring = demo.BUTTONS["gripper"]
+    updater = mm.MobileIOUpdater(
+        tablet.m,
+        {
+            TreadyTeleopState: mm.LayoutConfig(
+                copy_layout(tmp_path, "ar.json", "TreadwardARArmController.json"),
+                demo.parse_drive_mode,
+                button_outputs=lambda: {ring: gripper.state == 1.0},
+            )
+        },
+        quit_button=demo.BUTTONS["quit"],
+        other_idle_inputs=(ArmMobileIOInputs.idle(),),
+    )
+    controller = SimpleNamespace(gripper=gripper, prefix="")
+    for name in ("set_gripper", "toggle_gripper", "apply_gripper"):
+        setattr(controller, name, getattr(ArmController, name).__get__(controller))
+
+    def poll(**buttons):
+        tablet.press(**buttons)
+        now[0] += 0.01
+        result = poll_updater(updater, tablet.m)
+        tablet.prev = dict(tablet.buttons)
+        if result is not None:
+            controller.apply_gripper(result[1])
+        return result
+
+    updater.base_transition_handler(SimpleNamespace(), object.__new__(TreadyTeleopState))
+    poll()
+    poll(b4=1)
+    assert gripper.state == 1.0
+    poll()  # still held: not a new press
+    poll(b4=0)
+    assert gripper.state == 1.0 and (ring, 1) in tablet.rings
+    # A layout sent again resets every button: the gripper stays closed, and its ring is lit again
+    tablet.rings.clear()
+    updater.base_transition_handler(SimpleNamespace(), object.__new__(TreadyTeleopState))
+    poll()
+    poll()
+    assert gripper.state == 1.0 and tablet.rings == [(ring, 1)]
+    poll(b4=1)
+    assert gripper.state == 0.0
+
+
+@pytest.mark.parametrize("layout", ["drive.json", "arm.json"])
+def test_layouts_switch_when_the_button_is_released(demo, layout):
+    """A button still held when a different layout loads stays on, so nothing is sent until it is lifted."""
+    if layout == "arm.json":
+        demo.to_arm()
+    demo.tablet.sent.clear()
+    demo.tablet.press(b3=1)
+    for _ in range(5):
+        demo.poll(dt=0.3)
+    assert demo.showing == layout and demo.tablet.layouts() == []
+    demo.tablet.press(b3=0)
+    demo.poll()
+    demo.poll()
+    assert demo.showing != layout and demo.tablet.layouts() == [demo.showing]
 
 
 def test_held_inputs_read_the_demos_quit_button(tmp_path):
@@ -747,22 +830,6 @@ def test_held_inputs_read_the_demos_quit_button(tmp_path):
     assert poll_updater(updater, tablet.m)[0].quit
 
 
-@pytest.mark.parametrize("layout", ["drive.json", "arm.json"])
-def test_layouts_switch_when_the_button_is_released(demo, layout):
-    """A button still held when a different layout loads stays on, so nothing is sent until it is lifted."""
-    if layout == "arm.json":
-        demo.to_arm()
-    demo.tablet.sent.clear()
-    demo.tablet.press(b3=1)
-    for _ in range(5):
-        demo.poll(dt=0.3)
-    assert demo.showing == layout and demo.tablet.layouts() == []
-    demo.tablet.press(b3=0)
-    demo.poll()
-    demo.poll()
-    assert demo.showing != layout and demo.tablet.layouts() == [demo.showing]
-
-
 def test_joystick_arm_speed_limits_are_slow():
     """A coworker reported a rapid rotation of the arm into a flipper from the rotate joystick."""
     from kits.tready.treaded_base_arm_joystick_control import ARM_ROTATE_SCALE, ARM_WRIST_SCALE, ARM_XYZ_SCALE
@@ -781,78 +848,6 @@ def test_arm_home_position_is_centred():
 # ---------------------------------------------------------------- held inputs: what each controller gets while holding
 
 
-def fake_ar_arm(targets, goals):
-    """Enough of a hebi arm for ArmMobileIOControl: records the IK targets and goals it is asked for."""
-    return SimpleNamespace(
-        size=6,
-        update=lambda: True,
-        ik_target_xyz_so3=lambda seed, xyz, rot: targets.append(np.array(xyz)) or np.zeros(6),
-        set_goal=goals.append,
-        last_feedback=SimpleNamespace(position_command=np.zeros(6), position=np.zeros(6)),
-        pending_command=SimpleNamespace(led=SimpleNamespace(color=None)),
-    )
-
-
-def fake_gripper(state):
-    gripper = SimpleNamespace(state=state)
-    gripper.close = lambda: setattr(gripper, "state", 1.0)
-    gripper.open = lambda: setattr(gripper, "state", 0.0)
-    gripper.toggle = lambda: setattr(gripper, "state", 1.0 - gripper.state)
-    return gripper
-
-
-def test_ar_arm_held_input_does_not_move_an_arm_that_is_tracking():
-    """The AR demo's idle input didn't lock the arm: in teleop it tracked the placeholder phone pose. It was sent
-    whenever a layout was unconfirmed."""
-    from kits.arms.ar_control_sm import ArmControlState, ArmMobileIOControl, ArmMobileIOInputs
-
-    targets, goals = [], []
-    gripper = fake_gripper(1.0)
-    ctrl = ArmMobileIOControl(fake_ar_arm(targets, goals), gripper)
-    ctrl.state = ArmControlState.TELEOP
-    ctrl.phone_xyz_home, ctrl.phone_rot_home = np.array([0.8, 0.4, 1.2]), np.eye(3)
-    ctrl.last_locked_xyz, ctrl.last_locked_rot = np.array([0.5, 0.0, 0.0]), np.eye(3)
-    ctrl.last_locked_seed = np.zeros(6)
-    targets.clear()
-    goals.clear()
-    for _ in range(3):
-        ctrl.update(ctrl.last_cmd_t + 0.01, ArmMobileIOInputs.idle())
-    assert ctrl.state is ArmControlState.IDLE
-    assert targets == [], "no new target was computed"
-    assert len(goals) == 1, "just the goal that holds where it is"
-    assert gripper.state == 1.0, "the gripper is left alone"
-
-
-@pytest.mark.parametrize("use_gripper", [True, False])
-def test_joystick_arm_held_input_keeps_the_arm_where_it_is(use_gripper):
-    from kits.arms.joystick_control_sm import ArmControlState, ArmJoystickControl, ArmJoystickInputs
-
-    targets, goals = [], []
-    arm = fake_ar_arm(targets, goals)
-
-    def fk(position, xyz_out, orientation_out):
-        xyz_out[:] = [0.5, 0.0, 0.2]
-        orientation_out[:] = np.eye(3)
-
-    arm.FK, arm.end_effector = fk, fake_gripper(1.0)
-    ctrl = ArmJoystickControl(arm, np.zeros(6), use_gripper=use_gripper)
-    ctrl.state = ArmControlState.TELEOP
-    ctrl.update(ctrl.last_cmd_t + 0.01, ArmJoystickInputs.idle())
-    assert ctrl.state is ArmControlState.TELEOP
-    assert [t.tolist() for t in targets] == [[0.5, 0.0, 0.2]], "the target is where the arm already is"
-    assert arm.end_effector.state == 1.0
-
-    def send(**kwargs):
-        ctrl.update(ctrl.last_cmd_t + 0.01, ArmJoystickInputs(False, [0, 0, 0], [0, 0, 0], **kwargs))
-        return arm.end_effector.state
-
-    assert send(gripper_toggle=True) == (0.0 if use_gripper else 1.0)
-    assert send() == (0.0 if use_gripper else 1.0)
-    # The standalone demo still sends the state it wants
-    assert send(gripper_closed=True) == 1.0
-    assert send(gripper_closed=False) == (0.0 if use_gripper else 1.0)
-
-
 def fake_base_controller():
     calls = {"flippers": [], "chassis": [], "transitions": []}
     base = SimpleNamespace(
@@ -867,7 +862,7 @@ def fake_base_controller():
         flipper_vel_scale=1.0,
         max_base_speed=0.25,
         max_chassis_rotation_vel=1.0,
-        transition_to=lambda state: calls["transitions"].append(type(state).__name__),
+        drive=lambda inputs: calls["chassis"].append(np.array([inputs.base_motion.x, inputs.base_motion.rz])),
     )
     return controller, calls
 
@@ -884,8 +879,9 @@ def test_base_held_input_commands_no_motion(demo):
     from kits.tready.treaded_base import TreadyTeleopState
 
     controller, calls = fake_base_controller()
-    TreadyTeleopState(controller).receive_inputs(0.0, held_base_input(demo))
-    assert calls["transitions"] == []
+    teleop = TreadyTeleopState(controller)
+    teleop.receive_inputs(0.0, held_base_input(demo))
+    assert teleop.update() is None, "no state change"
     assert not np.any(calls["flippers"][-1]) and not np.any(calls["chassis"][-1])
 
 
@@ -898,8 +894,9 @@ def test_a_hold_in_torque_mode_ends_with_the_layout_sent_again(demo):
     held = held_base_input(demo)
     demo.tablet.confirms = True
     demo.poll(dt=1.0)
-    TreadyCompliantFlippersState.receive_inputs(SimpleNamespace(controller=controller), 0.0, held)
-    assert calls["transitions"] == ["TreadyTeleopState"]
+    compliant = TreadyCompliantFlippersState(controller)
+    compliant.receive_inputs(0.0, held)
+    assert isinstance(compliant.update(), TreadyTeleopState)
     demo.tablet.sent.clear()
     demo.updater.base_transition_handler(SimpleNamespace(), TreadyTeleopState(controller))
     demo.poll()

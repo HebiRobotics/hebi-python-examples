@@ -2,6 +2,7 @@
 
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import hebi
 import numpy as np
@@ -65,65 +66,52 @@ def started():
 # ---------------------------------------------------------------- joystick_control_sm
 
 
-def test_joystick_teleop_sets_goal(imitation, lookup):
-    """A1: teleop goals are built with add_waypoint(position=...) and no `t`, which raises on hebi >= 2.16.1."""
-    from kits.arms.joystick_control_sm import ArmControlState, ArmJoystickControl, ArmJoystickInputs
+def test_joystick_jog_sets_goal(imitation, lookup, started):
+    """add_waypoint(position=...) without `t` raised on hebi >= 2.16.1; joint_target aliased the feedback buffer."""
+    from kits.arms import joystick_control_sm as js
 
-    arm, _ = imitated_arm(imitation, lookup, ARMS_CONFIG / "A-2580-06.cfg.yaml")
-    ctrl = ArmJoystickControl(arm, HOME, homing_time=0.3)
-    idle = ArmJoystickInputs(False, [0, 0, 0], [0, 0, 0], False)
+    arm, cfg = imitated_arm(imitation, lookup, ARMS_CONFIG / "A-2580-06.cfg.yaml")
+    ctrl = started(js.ArmJoystickController.from_config(arm, cfg))
+    assert wait_for(ctrl, js.JoystickTeleopState, feed=js.ArmJoystickInputs.idle)
+    target = ctrl.state.joint_target
+    assert not np.shares_memory(target, arm.last_feedback.position_command) and not np.any(np.isnan(target))
 
-    def step(t):
-        ctrl.update(t, idle)
-        ctrl.send()
-
-    assert run_until(lambda: ctrl.state is ArmControlState.TELEOP, step), ctrl.state
-    ctrl.update(time.time(), ArmJoystickInputs(False, [0.02, 0, 0], [0, 0, 0], False))
+    ctrl.receive_inputs(js.ArmJoystickInputs(home=False, delta_xyz=[0.02, 0, 0], delta_rot_xyz=[0, 0, 0]))
     assert arm.trajectory is not None
 
 
-def test_joystick_joint_target_is_a_copy(imitation, lookup):
-    """A2: joint_target must not alias the feedback buffer (it's modified in place for the shoulder flip)."""
-    from kits.arms.joystick_control_sm import ArmControlState, ArmJoystickControl, ArmJoystickInputs
+def test_joystick_disconnect_holds_position(imitation, lookup, started):
+    """On Mobile IO disconnect the arm was sent to its home pose in 0.1 s."""
+    from kits.arms import joystick_control_sm as js
+    from kits.common.state_machine import DisconnectedState
 
-    arm, _ = imitated_arm(imitation, lookup, ARMS_CONFIG / "A-2580-06.cfg.yaml")
-    arm.update()
-    ctrl = ArmJoystickControl(arm, HOME, homing_time=0.3)
-    assert not np.shares_memory(ctrl.joint_target, arm.last_feedback.position_command)
-    assert not np.any(np.isnan(ctrl.joint_target))
-
-    idle = ArmJoystickInputs(False, [0, 0, 0], [0, 0, 0], False)
-
-    def step(t):
-        ctrl.update(t, idle)
-        ctrl.send()
-
-    assert run_until(lambda: ctrl.state is ArmControlState.TELEOP, step)
-    assert not np.shares_memory(ctrl.joint_target, arm.last_feedback.position_command)
+    arm, cfg = imitated_arm(imitation, lookup, ARMS_CONFIG / "A-2580-06.cfg.yaml")
+    ctrl = started(js.ArmJoystickController.from_config(arm, cfg))
+    assert wait_for(ctrl, js.JoystickTeleopState, feed=js.ArmJoystickInputs.idle)
+    ctrl.receive_inputs(js.ArmJoystickInputs(home=False, delta_xyz=[0.05, 0, 0], delta_rot_xyz=[0, 0, 0]))
+    assert wait_for(ctrl, DisconnectedState, timeout_s=3)
+    traj = arm.trajectory
+    assert np.allclose(traj.get_state(traj.end_time)[1], 0.0)
+    assert not np.allclose(traj.get_state(traj.end_time)[0], ctrl.arm_home, atol=1e-3), "moved to home on disconnect"
 
 
 # ---------------------------------------------------------------- ar_control_sm
 
 
-def test_ar_teleop_home_button_homes(imitation, lookup):
-    """A3: the home button is ignored while tracking (TELEOP)."""
-    from kits.arms.ar_control_sm import ArmControlState, ArmMobileIOControl, ArmMobileIOInputs
+def test_ar_teleop_home_button_homes(imitation, lookup, started):
+    """The home button was ignored while tracking (Teleop)."""
+    from kits.arms import ar_control_sm as ar
 
-    arm, _ = imitated_arm(imitation, lookup, ARMS_CONFIG / "A-2580-06.cfg.yaml")
-    ctrl = ArmMobileIOControl(arm, None, homing_time=0.3)
+    arm, cfg = imitated_arm(imitation, lookup, ARMS_CONFIG / "A-2580-06.cfg.yaml")
+    ctrl = started(ar.ArmMobileIOController.from_config(arm, cfg))
 
     def inputs(**kw):
-        return ArmMobileIOInputs(phone_pos=np.zeros(3), phone_rot=np.eye(3), **kw)
+        return ar.ArmMobileIOInputs(phone_pos=np.zeros(3), phone_rot=np.eye(3), **kw)
 
-    def step(t):
-        ctrl.update(t, inputs())
-        ctrl.send()
-
-    assert run_until(lambda: ctrl.state is ArmControlState.IDLE, step), ctrl.state
-    ctrl.update(time.time(), inputs(lock_toggle=True, locked=False))
-    assert ctrl.state is ArmControlState.TELEOP
-    ctrl.update(time.time(), inputs(locked=False, home=True))
-    assert ctrl.state is ArmControlState.HOMING
+    assert wait_for(ctrl, ar.ARIdleState, feed=inputs)
+    # An input only records a request; the transition happens on the next control tick.
+    assert wait_for(ctrl, ar.ARTeleopState, feed=lambda: inputs(lock_toggle=True, locked=False))
+    assert wait_for(ctrl, ar.ARHomingState, feed=lambda: inputs(locked=False, home=True))
 
 
 def test_ar_main_parser_buttons(fake_mobile_io):
@@ -139,6 +127,48 @@ def test_ar_main_parser_buttons(fake_mobile_io):
     _, inputs = parse_mobile_feedback(fake_mobile_io)
     assert not inputs.lock_toggle and not inputs.locked
     assert inputs.gripper_closed
+
+
+def test_ar_invalid_phone_orientation_is_nan(fake_mobile_io):
+    """An invalid orientation must hold the arm (NaN pose is skipped), not track a made-up identity pose."""
+    from kits.arms.ar_control_sm import phone_rotation
+
+    fake_mobile_io.orientation = [0.0, 0.0, 0.0, 0.0]  # zero-norm quaternion: scipy raises ValueError
+    assert np.all(np.isnan(phone_rotation(fake_mobile_io)))
+
+
+def test_joystick_parser_treats_nan_axes_as_no_input(fake_mobile_io):
+    """Axes can read NaN right after a layout is sent, before the phone reports them."""
+    from kits.tready.treaded_base_arm_joystick_control import parse_arm_controls
+
+    for axis in fake_mobile_io.axes:
+        fake_mobile_io.axes[axis] = float("nan")
+    inputs = parse_arm_controls(fake_mobile_io)
+    assert np.all(np.asarray(inputs.delta_xyz) == 0.0)
+    assert np.all(np.asarray(inputs.delta_rot_xyz) == 0.0)
+
+
+def test_arm_led_colors_are_the_same_in_every_demo():
+    """Homing is magenta, disconnected is blue, everything else is transparent."""
+    from types import SimpleNamespace
+
+    from kits.arms.ar_control_sm import ARHomingState, ARIdleState
+    from kits.arms.arm_controller import ArmController
+    from kits.arms.joystick_control_sm import JoystickHomingState, JoystickTeleopState
+    from kits.common.state_machine import DisconnectedState
+
+    led = SimpleNamespace(color="")
+    controller = SimpleNamespace(arm=SimpleNamespace(pending_command=SimpleNamespace(led=led)))
+
+    for state_cls, color in [
+        (ARHomingState, "magenta"),
+        (JoystickHomingState, "magenta"),
+        (DisconnectedState, "blue"),
+        (ARIdleState, "transparent"),
+        (JoystickTeleopState, "transparent"),
+    ]:
+        ArmController._set_led_color(controller, object.__new__(state_cls))
+        assert led.color == color, state_cls.__name__
 
 
 # ---------------------------------------------------------------- ex_leader_follower
@@ -181,3 +211,62 @@ def test_rosie_gripper_efforts_match_config(imitation, lookup):
     assert np.isclose(gripper.command.effort[0], cfg.user_data["gripper_close_effort"])
     gripper.open()
     assert np.isclose(gripper.command.effort[0], cfg.user_data["gripper_open_effort"])
+
+
+def fake_gripper(state):
+    gripper = SimpleNamespace(state=state)
+    gripper.close = lambda: setattr(gripper, "state", 1.0)
+    gripper.open = lambda: setattr(gripper, "state", 0.0)
+    return gripper
+
+
+def fake_arm_controller(gripper):
+    """Just enough of an ArmController for its states' receive_inputs: the real gripper methods, recorded moves."""
+    from kits.arms.arm_controller import ArmController
+
+    moves = []
+    ctrl = SimpleNamespace(gripper=gripper, prefix="", goal_time=0.1, moves=moves, move_to=lambda target, duration: moves.append(target))
+    for name in ("set_gripper", "toggle_gripper", "apply_gripper"):
+        setattr(ctrl, name, getattr(ArmController, name).__get__(ctrl))
+    return ctrl
+
+
+def test_ar_idle_input_locks_an_arm_that_is_tracking():
+    """The idle input is a placeholder pose: an unlocked arm in teleop would track it. It must lock the arm."""
+    from kits.arms import ar_control_sm as ar
+
+    ctrl = fake_arm_controller(fake_gripper(1.0))
+    teleop = ar.ARTeleopState(ctrl)
+    targets = []
+    teleop.compute_target = lambda inputs: targets.append(inputs)
+    for _ in range(3):
+        teleop.receive_inputs(0.0, ar.ArmMobileIOInputs.idle())
+    assert isinstance(teleop.update(0.0), ar.ARIdleState)
+    assert targets == [] and ctrl.moves == [], "no new target"
+    assert ctrl.gripper.state == 1.0, "the gripper is left alone"
+
+    idle = ar.ARIdleState(ctrl)
+    idle.receive_inputs(0.0, ar.ArmMobileIOInputs.idle())
+    assert idle.update(0.0) is None, "and it stays locked"
+
+
+def test_joystick_idle_input_leaves_the_gripper_and_a_press_toggles_it():
+    from kits.arms import joystick_control_sm as js
+
+    ctrl = fake_arm_controller(fake_gripper(1.0))
+    teleop = js.JoystickTeleopState(ctrl)
+    teleop.joint_target = np.zeros(6)
+    teleop.compute_target = lambda inputs: np.zeros(6) if not np.any(inputs.delta_xyz) and not np.any(inputs.delta_rot_xyz) else None
+    teleop.receive_inputs(0.0, js.ArmJoystickInputs.idle())
+    assert ctrl.gripper.state == 1.0 and teleop.update(0.0) is None
+
+    def send(**kwargs):
+        teleop.receive_inputs(0.0, js.ArmJoystickInputs(False, [0, 0, 0], [0, 0, 0], **kwargs))
+        return ctrl.gripper.state
+
+    assert send(gripper_toggle=True) == 0.0
+    assert send() == 0.0, "no toggle and no wanted state leaves it alone"
+    assert send(gripper_toggle=True) == 1.0
+    # The standalone demo still sends the state it wants
+    assert send(gripper_closed=False) == 0.0
+    assert send(gripper_closed=True) == 1.0

@@ -1,42 +1,32 @@
+"""Drive a Tready / Treadward base and jog its arm with Mobile IO joysticks.
+
+    python -m kits.tready.treaded_base_arm_joystick_control tready.cfg.yaml tready-arm-A-2240-06G.cfg.yaml
+
+Two layouts, swapped with the Arm / Drive button (b3). The driving layout drives the base, with Torque mode on b2. The
+arm layout jogs the arm with both joysticks and the Wrist / Z sliders, and holds the base still. The reset button homes
+the base on the driving layout and the arm on the arm layout.
+"""
+
 from __future__ import annotations
-
-import time
-import datetime
-import sys
-from pathlib import Path
-
-import numpy as np
-import hebi
-
-from kits.arms.joystick_control_sm import (
-    ArmJoystickControl,
-    ArmJoystickInputs,
-)
-from .treaded_base_core import TreadedBaseController, TreadyEStopState, TreadyExitState, TreadyInputs
-from .treaded_base import (
-    TreadedBase,
-    TreadyInitialState,
-    TreadyStartupState,
-    TreadyTeleopState,
-)
-
-from .mobile_io_manager import (
-    MobileIOModes,
-    MobileIOUpdater,
-    LayoutConfig,
-    update_drive_mode,
-    update_startup_mode,
-)
-
-from .tready_utils import wait_for_mobile_io
-
 
 import typing
 
-if typing.TYPE_CHECKING:
-    from typing import Callable
-    from hebi._internal.mobile_io import MobileIO
+import hebi
+import numpy as np
 
+from kits.arms.joystick_control_sm import ArmJoystickController, ArmJoystickInputs
+
+from .demo_runner import LAYOUT_DIR, create_arm, create_base_controller, load_config, parse_args, run
+from .mobile_io_manager import LayoutConfig, MobileIOModes, MobileIOUpdater, update_drive_mode, update_startup_mode
+from .treaded_base import TreadyStartupState, TreadyTeleopState
+from .treaded_base_core import TreadyInputs
+from .tready_utils import wait_for_mobile_io
+
+if typing.TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+    from hebi._internal.mobile_io import MobileIO
 
 # Speed limits for the arm, per control cycle: xyz in meters, rotations in radians
 ARM_XYZ_SCALE = 0.1
@@ -49,7 +39,7 @@ GRIPPER_BTN = 4
 QUIT_BTN = 8
 
 
-def parse_arm_controls(m: MobileIO):
+def parse_arm_controls(m: MobileIO) -> ArmJoystickInputs:
     """Parse the arm layout's controls into arm inputs"""
 
     # Axes can read NaN right after a layout is sent, before the phone reports them: treat that as no input
@@ -85,6 +75,11 @@ def parse_arm(m: MobileIO):
     return TreadyInputs(quit=bool(m.get_button_state(QUIT_BTN))), parse_arm_controls(m)
 
 
+def parse_startup_mode(m: MobileIO):
+    (base_inputs,) = update_startup_mode(m)
+    return base_inputs, ArmJoystickInputs.idle()
+
+
 def make_teleop_layout_configs(drive_layout: Path, arm_layout: Path, gripper_ring: Callable | None = None):
     """The layout configs for driving and for the arm, which swap with the Arm / Drive button (b3).
 
@@ -101,117 +96,38 @@ def make_teleop_layout_configs(drive_layout: Path, arm_layout: Path, gripper_rin
 
 
 if __name__ == "__main__":
+    args = parse_args("Drive a treaded base and jog its arm with joysticks", arm_config="Arm config, e.g. tready-arm-A-2240-06G.cfg.yaml")
+    base_cfg = load_config(args.base_config)
+    arm_cfg = load_config(args.arm_config)
     lookup = hebi.Lookup()
 
-    config_dir = Path(__file__).absolute().parent / "config"
-    base_cfg = hebi.config.load_config(str(config_dir / sys.argv[1]))
-
-    def arm_update_startup_mode(m):
-        return (update_startup_mode(m)[0], ArmJoystickInputs.idle())
-
-    base_family = base_cfg.families[0]
-
-    # mobileIO setup
-    print("Looking for mobileIO device...")
-    m = wait_for_mobile_io(lookup, base_family)
-
+    # Find all hardware before anything starts moving
+    m = wait_for_mobile_io(lookup, base_cfg.families[0])
     print("mobileIO device found.")
-    m.update()
-
-    # Create Arm group
-    config_file = config_dir / "tready-arm-A-2240-06G.cfg.yaml"
-    arm_cfg = hebi.config.load_config(str(config_file))
-    arm = hebi.arm.create_from_config(arm_cfg, lookup)
-
-    if arm is None:
-        if len(arm_cfg.families) == 1:
-            families = [arm_cfg.families[0]] * len(arm_cfg.names)
-        else:
-            families = arm_cfg.families
-        pairs = zip(families, arm_cfg.names)
-        modules = [f"{p[0]}/{p[1]}" for p in pairs]
-        raise RuntimeError("Could not find modules:\n" + "\n".join(modules))
+    base_control = create_base_controller(base_cfg, lookup)
+    arm, gripper = create_arm(arm_cfg, lookup)
+    arm_control = ArmJoystickController.from_config(arm, arm_cfg, gripper)
 
     # The Gripper button only exists when the arm has a gripper
-    use_gripper = arm.end_effector is not None
+    if gripper is None:
+        arm_layout, gripper_ring = "TreadwardJoystickArmControlsController.json", None
+    else:
+        arm_layout = "TreadwardJoystickArmControlsGripperController.json"
 
-    layout_dir = config_dir / "layouts"
-    teleop_layout = "TreadwardJoystickArmController.json"
-    arm_layout = "TreadwardJoystickArmControlsGripperController.json" if use_gripper else "TreadwardJoystickArmControlsController.json"
+        def gripper_ring():
+            return {GRIPPER_BTN: gripper.state == 1.0}
 
-    def gripper_ring():
-        return {GRIPPER_BTN: arm.end_effector.state == 1.0}
-
-    mio_demo_config = {
-        TreadyStartupState: (layout_dir / "TreadwardStartupController.json", arm_update_startup_mode),
-        **make_teleop_layout_configs(layout_dir / teleop_layout, layout_dir / arm_layout, gripper_ring if use_gripper else None),
-    }
     updater = MobileIOUpdater(
         m,
-        mio_demo_config,
+        {
+            TreadyStartupState: (LAYOUT_DIR / "TreadwardStartupController.json", parse_startup_mode),
+            **make_teleop_layout_configs(LAYOUT_DIR / "TreadwardJoystickArmController.json", LAYOUT_DIR / arm_layout, gripper_ring),
+        },
         quit_button=QUIT_BTN,
         other_idle_inputs=(ArmJoystickInputs.idle(),),
         # A dropout or E-stop must not change which controls are under the operator's fingers
         alternates={TreadyTeleopState: (MobileIOModes.ARM,)},
     )
+    updater.attach(base_control)
 
-    base = TreadedBase.from_config(base_cfg)
-    base_control = TreadedBaseController(
-        base, TreadyInitialState, TreadyEStopState, TreadyExitState, max_base_speed=base_cfg.user_data["max_base_speed"]
-    )
-    base_control.namespace = "[Base] "
-
-    home_pose = np.array(arm_cfg.user_data["home_position"])
-    arm_control = ArmJoystickControl(
-        arm,
-        home_pose,
-        homing_time=arm_cfg.user_data["homing_time"],
-        use_gripper=use_gripper,
-    )
-    arm_control.namespace = "[Arm] "
-
-    base_control._transition_handlers.append(updater.base_transition_handler)
-
-    base_control._update_handlers.append(updater.update_voltage_reading)
-    base_control._update_handlers.append(updater.update_torque_mode)
-    base_control._update_handlers.append(updater.update_startup_msg_base)
-
-    # can enable start logging here
-    logging = True
-
-    if logging:
-        tready_log_dir = str(Path(__file__).parent / "logs")
-        now = datetime.datetime.now()
-        arm.group.start_log(tready_log_dir, f"arm_{now:%Y-%m-%d-%H-%M-%S}", mkdirs=True)
-        base.group.start_log(tready_log_dir, f"base_{now:%Y-%m-%d-%H-%M-%S}", mkdirs=True)
-
-    base_control.start()
-    while base_control.running and arm_control.running:
-        try:
-            inputs = updater.parse_mobile_io_feedback(m)
-            # After the Mobile IO calls, which can block: an older time would make the arm time out early
-            t = time.time()
-            if inputs is None:
-                base_inputs = None
-                arm_inputs = None
-            else:
-                base_inputs = inputs[0]
-                arm_inputs = inputs[1]
-
-                if base_inputs is not None:
-                    if base_inputs.quit:
-                        break
-
-                    base_control.receive_inputs(base_inputs)
-
-            arm_control.update(t, arm_inputs)
-            arm_control.send()
-
-        except KeyboardInterrupt:
-            break
-
-    arm_control.stop()
-    base_control.wait_for_shutdown(1)
-
-    if logging:
-        arm.group.stop_log()
+    run(updater, [base_control, arm_control], log=not args.no_log)
