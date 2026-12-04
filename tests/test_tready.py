@@ -221,6 +221,21 @@ def test_base_pose_with_nan_orientation():
     assert np.all(np.isfinite(TreadedBase.pose.fget(stub)))
 
 
+@pytest.mark.parametrize(
+    "voltage, expected",
+    [(0.0, "Battery: 0.00V"), (33.5, "Battery: 33.50V"), (31.5, "Low Battery: 31.50V"), (30.5, "CHARGE NOW! 30.50V")],
+)
+def test_mobile_io_shows_low_battery(fake_mobile_io, voltage, expected):
+    """0 V is "no reading yet", not a dead battery."""
+    from kits.tready.mobile_io_manager import MobileIOUpdater
+
+    updater = MobileIOUpdater(fake_mobile_io, {}, quit_button=8)
+    updater.voltage = voltage
+    updater.flush()
+    texts = [args[0] for name, args in fake_mobile_io.calls if name == "add_text"]
+    assert texts and texts[-1].startswith(expected)
+
+
 # ---------------------------------------------------------------- joystick-arm demo: layouts, dropouts, LED
 
 

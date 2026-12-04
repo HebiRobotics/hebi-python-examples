@@ -114,6 +114,8 @@ class MobileIOUpdater:
         doesn't swap the controls under the operator's fingers.
     """
 
+    CHARGE_NOW_VOLTAGE = 31.0  # [V]
+    LOW_BATTERY_VOLTAGE = 32.0  # [V]
     LAYOUT_RETRY_S = 0.5
     DROPOUT_S = 0.9  # just under the controllers' 1 s input timeout
     CENTER_MSG_DELAY_S = 0.5
@@ -304,7 +306,13 @@ class MobileIOUpdater:
 
     def _status(self) -> tuple[str, str]:
         with self._lock:
-            msg = f"Battery: {self.voltage:.2f}V"
+            # voltage is 0 until the first reading, which isn't a low battery
+            if 0 < self.voltage < self.CHARGE_NOW_VOLTAGE:
+                msg = f"CHARGE NOW! {self.voltage:.2f}V"
+            elif 0 < self.voltage < self.LOW_BATTERY_VOLTAGE:
+                msg = f"Low Battery: {self.voltage:.2f}V"
+            else:
+                msg = f"Battery: {self.voltage:.2f}V"
             if self.base_msg != "":
                 msg += f"\nBase: {self.base_msg}"
             if self.payload_msg != "":
