@@ -34,15 +34,6 @@ if typing.TYPE_CHECKING:
     from hebi._internal.mobile_io import MobileIO
 
 
-def idle_arm_inputs():
-    # Sent while the Mobile IO is connected but the arm controls mustn't be used. The pose is a placeholder, so this must
-    # lock the arm: an unlocked arm would track it
-    return ArmMobileIOInputs(phone_pos=np.zeros(3), phone_rot=np.eye(3), lock_toggle=True, locked=True, gripper_closed=None)
-
-
-IDLE_ARM_INPUTS = idle_arm_inputs()
-
-
 def update_ar_arm(m: MobileIO):
     # Drive buttons, joysticks, and sliders
     mapping = {
@@ -79,7 +70,7 @@ if __name__ == "__main__":
     base_cfg = hebi.config.load_config(str(config_dir / sys.argv[1]))
 
     def arm_update_startup_mode(m):
-        return (update_startup_mode(m)[0], IDLE_ARM_INPUTS)
+        return (update_startup_mode(m)[0], ArmMobileIOInputs.idle())
 
     def arm_update_drive_mode(m):
         base_input = update_drive_mode(m, rear_up_btn=None, flatten_btn=None)[0]
@@ -100,7 +91,8 @@ if __name__ == "__main__":
             TreadyStartupState: (layout_dir / "TreadwardStartupController.json", arm_update_startup_mode),
             TreadyTeleopState: (layout_dir / "TreadwardARArmController.json", arm_update_drive_mode),
         },
-        idle_inputs=(None, IDLE_ARM_INPUTS),
+        quit_button=8,
+        other_idle_inputs=(ArmMobileIOInputs.idle(),),
     )
 
     base = TreadedBase.from_config(base_cfg)

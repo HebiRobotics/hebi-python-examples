@@ -35,6 +35,11 @@ class ArmJoystickInputs:
         self.gripper_closed = gripper_closed
         self.gripper_toggle = gripper_toggle
 
+    @staticmethod
+    def idle() -> ArmJoystickInputs:
+        """Inputs that cause no arm behavior, and leave the gripper as it is."""
+        return ArmJoystickInputs(home=False, delta_xyz=[0, 0, 0], delta_rot_xyz=[0, 0, 0])
+
 
 class ArmJoystickControl:
     def __init__(

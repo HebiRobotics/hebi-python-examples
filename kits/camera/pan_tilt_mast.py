@@ -69,6 +69,11 @@ class MastInputs:
     light_enable: bool
     light_pwm: float
 
+    @staticmethod
+    def idle() -> MastInputs:
+        """No pan, tilt or homing, with the light and zoom as the Tready mast demo's drive layout leaves them."""
+        return MastInputs(v_pan=0.0, v_tilt=0.0, home=False, zoom=1.0, light_enable=True, light_pwm=0.4)
+
 
 @dataclass
 class ControllerState:

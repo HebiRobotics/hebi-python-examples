@@ -37,6 +37,14 @@ class ArmMobileIOInputs:
     gripper_closed: bool | None = False  # None leaves the gripper as it is
     home: bool = False
 
+    @staticmethod
+    def idle() -> ArmMobileIOInputs:
+        """Inputs to send while the Mobile IO is connected but the arm controls mustn't be used.
+
+        The pose is a placeholder, so this must lock the arm: an unlocked arm would track it.
+        """
+        return ArmMobileIOInputs(phone_pos=np.zeros(3), phone_rot=np.eye(3), lock_toggle=True, locked=True, gripper_closed=None)
+
 
 class ArmMobileIOControl:
     def __init__(
