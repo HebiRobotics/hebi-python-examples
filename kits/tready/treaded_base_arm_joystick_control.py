@@ -66,12 +66,12 @@ def parse_arm_controls(m: MobileIO):
 
 def drive_switch(m: MobileIO):
     # Torque mode needs the flipper sliders, so the arm layout is not available while Torque is on
-    if m.get_button_diff(ARM_BTN) == 1 and not m.get_button_state(TORQUE_BTN):
+    if m.get_button_diff(ARM_BTN) == -1 and not m.get_button_state(TORQUE_BTN):
         return MobileIOModes.ARM
 
 
 def arm_switch(m: MobileIO):
-    if m.get_button_diff(ARM_BTN) == 1:
+    if m.get_button_diff(ARM_BTN) == -1:
         return TreadyTeleopState
 
 
@@ -89,8 +89,9 @@ def make_teleop_layout_configs(drive_layout: Path, arm_layout: Path, gripper_rin
     """The layout configs for driving and for the arm, which swap with the Arm / Drive button (b3).
 
     The driving layout only has the Arm button for the arm. The arm layout has every arm control and holds the base
-    still. Button 3 is a toggle on both layouts, so a brief tap is not missed, and a new layout starts with its toggles
-    off, so each press is a rising edge. The Gripper button is momentary: each press toggles the gripper, so sending a
+    still. Button 3 is momentary on both layouts and switches when it is released. A button still being touched when a
+    different layout loads stays on, so switching on the press would bring the new layout up with its button on, and a
+    toggle can't signal a release. The Gripper button is momentary too: each press toggles the gripper, so sending a
     layout again can't move it. ``gripper_ring`` says whether to light its ring.
     """
     return {

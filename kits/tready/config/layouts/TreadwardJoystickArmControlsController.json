@@ -30,7 +30,7 @@
             "text": [
                 "Drive"
             ],
-            "mode": "toggle"
+            "mode": "momentary"
         }
     },
     {

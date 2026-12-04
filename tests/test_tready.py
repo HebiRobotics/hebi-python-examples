@@ -455,6 +455,8 @@ def test_unconfirmed_layout_holds_and_is_retried(demo):
     demo.poll()
     demo.tablet.press(b3=1)
     demo.poll()
+    demo.tablet.press(b3=0)
+    demo.poll()
     demo.tablet.confirms = False
     demo.tablet.sent.clear()
     demo.tablet.axes.update({1: 1.0, 2: 1.0})
@@ -632,10 +634,35 @@ def test_joystick_arm_without_gripper_sends_no_ring(demo):
     assert demo.tablet.rings == []
 
 
-def test_gripper_button_is_momentary():
-    """A toggle would be reset, and read as a tap, whenever the layout is sent again."""
-    layout = json.loads((CONFIG_DIR / "layouts" / "TreadwardJoystickArmControlsGripperController.json").read_text(encoding="utf-8"))
-    assert next(w for w in layout if w["id"] == "b4")["parameters"]["mode"] == "momentary"
+@pytest.mark.parametrize(
+    "layout_name, channel",
+    [
+        ("TreadwardJoystickArmController.json", "b3"),
+        ("TreadwardJoystickArmControlsController.json", "b3"),
+        ("TreadwardJoystickArmControlsGripperController.json", "b3"),
+        ("TreadwardJoystickArmControlsGripperController.json", "b4"),
+    ],
+)
+def test_switch_and_gripper_buttons_are_momentary(layout_name, channel):
+    """The switch buttons act on release, which a toggle can't signal, and each Gripper press must be an edge."""
+    layout = json.loads((CONFIG_DIR / "layouts" / layout_name).read_text(encoding="utf-8"))
+    assert next(w for w in layout if w["channels"] == [channel])["parameters"]["mode"] == "momentary"
+
+
+@pytest.mark.parametrize("layout", ["drive.json", "arm.json"])
+def test_layouts_switch_when_the_button_is_released(demo, layout):
+    """A button still held when a different layout loads stays on, so nothing is sent until it is lifted."""
+    if layout == "arm.json":
+        demo.to_arm()
+    demo.tablet.sent.clear()
+    demo.tablet.press(b3=1)
+    for _ in range(5):
+        demo.poll(dt=0.3)
+    assert demo.showing == layout and demo.tablet.layouts() == []
+    demo.tablet.press(b3=0)
+    demo.poll()
+    demo.poll()
+    assert demo.showing != layout and demo.tablet.layouts() == [demo.showing]
 
 
 def test_joystick_arm_speed_limits_are_slow():
