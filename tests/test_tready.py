@@ -363,6 +363,28 @@ def test_resume_keeps_the_layout_being_used(demo, pause, layout):
     assert demo.tablet.layouts() == [layout]  # still re-sent, in case the app lost it
 
 
+def test_hold_rules_come_from_the_layout():
+    from kits.tready.mobile_io_manager import is_released
+
+    widgets = [
+        {"type": "button", "channels": ["b2"], "parameters": {}},
+        {"type": "joystick", "channels": ["a1", "a2"], "parameters": {}},
+        {"type": "slider", "channels": ["a3"], "parameters": {"snap": 0}},
+        {"type": "slider", "channels": ["a4"], "parameters": {}},  # stays where it is put: may be off center
+        {"type": "text display", "channels": ["text1"], "parameters": {}},
+    ]
+
+    def released(axes=(), buttons=()):
+        axes, buttons = dict(axes), dict(buttons)
+        m = SimpleNamespace(get_axis_state=lambda i: axes.get(i, 0.0), get_button_state=lambda i: buttons.get(i, 0))
+        return is_released(m, widgets)
+
+    assert released(axes={4: 1.0, 7: 1.0}, buttons={5: 1}), "controls that don't snap or aren't on the layout don't count"
+    assert not any(released(axes={i: 0.5}) for i in (1, 2, 3))
+    assert not released(axes={2: float("nan")})
+    assert not released(buttons={2: 1})
+
+
 def test_unconfirmed_layout_holds_and_is_retried(demo):
     """The parser switched even if the tablet never got the layout, so the Rotate stick could drive the base."""
     demo.poll()
@@ -383,6 +405,88 @@ def test_unconfirmed_layout_holds_and_is_retried(demo):
     demo.tablet.confirms = True
     demo.poll(dt=demo.updater.LAYOUT_RETRY_S)
     assert demo.showing == "arm.json"
+
+
+def test_layout_is_not_sent_while_the_tablet_is_gone(demo):
+    demo.poll()
+    demo.tablet.online = False
+    demo.poll()
+    demo.tablet.sent.clear()
+    demo.enter("TreadyTeleopState")
+    assert demo.poll() is None
+    assert demo.tablet.layouts() == []
+    demo.tablet.online = True
+    demo.poll()
+    demo.poll()
+    assert demo.tablet.layouts() == ["drive.json"]
+
+
+@pytest.mark.parametrize("layout", ["arm.json", "drive.json"])
+@pytest.mark.parametrize("controllers_tripped", [True, False])
+def test_held_stick_does_nothing_after_a_dropout(demo, layout, controllers_tripped):
+    demo.poll()
+    if layout == "arm.json":
+        demo.to_arm()
+    demo.tablet.axes[2] = 1.0  # Drive on one layout, Rotate on the other
+    assert moves(demo.poll())
+    demo.tablet.online = False
+    demo.poll()
+    demo.poll(dt=1.5)
+    if controllers_tripped:
+        demo.enter("Disconnected")
+    demo.tablet.online = True
+    assert_no_motion(demo.poll())
+    if controllers_tripped:
+        demo.enter("TreadyTeleopState")
+    for _ in range(5):
+        assert_no_motion(demo.poll(dt=0.3))
+    assert "Center the sticks" in demo.updater._sent_status[0]
+    demo.tablet.axes[2] = 0.0
+    demo.poll()
+    demo.tablet.axes[2] = 1.0
+    assert moves(demo.poll()) and demo.showing == layout
+
+
+@pytest.mark.parametrize("button", ["b1", "b2", "b5", "b6", "b7"])
+def test_button_still_held_when_a_layout_arrives_does_nothing(demo, button):
+    """Override on the startup layout is Home on this one: a finger still on it started a homing move."""
+    demo.enter("TreadyTeleopState")
+    demo.tablet.press(**{button: 1})
+    for _ in range(3):
+        assert_no_motion(demo.poll())
+    demo.tablet.press(**{button: 0})
+    demo.poll()
+    demo.tablet.press(b1=1)
+    assert demo.poll()[0].home
+
+
+def test_short_gap_in_samples_does_not_hold(demo):
+    demo.poll()
+    demo.tablet.axes[2] = 1.0
+    demo.poll()
+    demo.tablet.online = False
+    demo.poll()
+    demo.tablet.online = True
+    assert moves(demo.poll(dt=0.3))
+
+
+def test_held_stick_does_nothing_after_switching_layouts(demo):
+    demo.poll()
+    demo.tablet.axes[2] = 1.0
+    assert moves(demo.poll())
+    demo.tablet.press(b3=1)
+    demo.poll()
+    demo.tablet.press(b3=0)
+    assert_no_motion(demo.poll())
+    assert_no_motion(demo.poll())
+    demo.tablet.axes[2] = float("nan")  # not reported yet is not the same as centered
+    assert_no_motion(demo.poll())
+    demo.tablet.axes[2] = 1.0
+    assert_no_motion(demo.poll())
+    demo.tablet.axes[2] = 0.0
+    demo.poll()
+    demo.tablet.axes[2] = 1.0
+    assert moves(demo.poll()) and demo.showing == "arm.json"
 
 
 def test_gripper_toggles_once_per_press_and_only_from_a_press(gripper_demo):
@@ -412,13 +516,6 @@ def test_gripper_button_is_momentary():
     """A toggle would be reset, and read as a tap, whenever the layout is sent again."""
     layout = json.loads((CONFIG_DIR / "layouts" / "TreadwardJoystickArmControlsGripperController.json").read_text(encoding="utf-8"))
     assert next(w for w in layout if w["id"] == "b4")["parameters"]["mode"] == "momentary"
-
-
-@pytest.mark.parametrize("path", sorted((CONFIG_DIR / "layouts").glob("*.json")), ids=lambda p: p.stem)
-def test_every_layout_has_quit(path):
-    """The Tready demos give the updater button 8 as Quit, so each of their layouts must have it there."""
-    widgets = json.loads(path.read_text(encoding="utf-8"))
-    assert any(w["type"] == "button" and w["channels"] == ["b8"] for w in widgets)
 
 
 def test_joystick_arm_speed_limits_are_slow():
@@ -547,6 +644,23 @@ def test_base_held_input_commands_no_motion(demo):
     assert not np.any(calls["flippers"][-1]) and not np.any(calls["chassis"][-1])
 
 
+def test_a_hold_in_torque_mode_ends_with_the_layout_sent_again(demo):
+    """A short dropout may not trip the base's timeout. The parser then misses Torque being turned off, leaving the
+    sliders free: the held input leaves torque mode, which re-enters Teleop and so sends the layout again."""
+    from kits.tready.treaded_base import TreadyCompliantFlippersState, TreadyTeleopState
+
+    controller, calls = fake_base_controller()
+    held = held_base_input(demo)
+    demo.tablet.confirms = True
+    demo.poll(dt=1.0)
+    TreadyCompliantFlippersState.receive_inputs(SimpleNamespace(controller=controller), 0.0, held)
+    assert calls["transitions"] == ["TreadyTeleopState"]
+    demo.tablet.sent.clear()
+    demo.updater.base_transition_handler(SimpleNamespace(), TreadyTeleopState(controller))
+    demo.poll()
+    assert demo.tablet.layouts() == ["drive.json"]
+
+
 def test_mast_held_input_stops_the_mast_and_leaves_the_light_on():
     from contextlib import nullcontext
 
@@ -562,3 +676,48 @@ def test_mast_held_input_stops_the_mast_and_leaves_the_light_on():
     CameraMastTeleopState(controller).receive_inputs(0.0, MastInputs.idle())
     assert velocities == [[0.0, 0.0]] and transitions == []
     assert camera.light_enable and camera.light_pwm == 0.4 and camera.zoom_level == 1.0
+
+
+@pytest.mark.parametrize("path", sorted((CONFIG_DIR / "layouts").glob("*.json")), ids=lambda p: p.stem)
+def test_every_layout_can_be_released_and_has_quit(path):
+    """A layout that never reads as released would lock its demo up. The demos also give the updater button 8 as Quit."""
+    from kits.tready.mobile_io_manager import is_released
+
+    widgets = json.loads(path.read_text(encoding="utf-8"))
+    at_rest = SimpleNamespace(get_axis_state=lambda i: 0.0, get_button_state=lambda i: 0)
+    assert is_released(at_rest, widgets)
+    assert any(w["type"] == "button" and w["channels"] == ["b8"] for w in widgets)
+
+
+def test_a_drive_only_demo_gets_the_hold_without_writing_any(monkeypatch, tmp_path):
+    from kits.tready import mobile_io_manager as mm
+    from kits.tready.treaded_base import TreadyTeleopState
+
+    tablet, parsed = FakeTablet(), []
+    layout = copy_layout(tmp_path, "drive.json", "TreadwardDriveController.json")
+    updater = mm.MobileIOUpdater(tablet.m, {TreadyTeleopState: (layout, lambda m: parsed.append(1) or ("parsed",))}, quit_button=8)
+    updater.base_transition_handler(SimpleNamespace(), object.__new__(TreadyTeleopState))
+    tablet.confirms = False
+    tablet.axes[2] = 1.0
+    # Before any layout is confirmed there is nothing to send: base inputs would end its startup state
+    assert poll_updater(updater, tablet.m) is None
+    tablet.confirms = True
+    updater._retry_at = 0.0
+    (held,) = poll_updater(updater, tablet.m)
+    assert held.base_motion.x == 0 and not held.quit and parsed == []
+    tablet.buttons[8] = 1
+    assert poll_updater(updater, tablet.m)[0].quit
+    tablet.buttons[8], tablet.axes[2] = 0, 0.0
+    assert poll_updater(updater, tablet.m) == ("parsed",)
+
+
+def test_switching_still_works_while_holding(demo):
+    demo.tablet.axes[2] = 1.0
+    demo.enter("TreadyTeleopState")
+    assert_no_motion(demo.poll())
+    demo.tablet.press(b3=1)
+    assert_no_motion(demo.poll())
+    demo.tablet.press(b3=0)
+    assert_no_motion(demo.poll())
+    demo.poll()
+    assert demo.showing == "arm.json"

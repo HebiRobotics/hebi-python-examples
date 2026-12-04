@@ -48,14 +48,28 @@ class MobileIOModes(Enum):
 class LayoutConfig:
     """A Mobile IO layout and how to read it.
 
-    ``parser`` only runs once the tablet has confirmed the layout. Until then the updater sends its own held inputs.
-    ``switch``, if given, returns the key of another layout config to show, or ``None``. It runs on each sample of a
-    confirmed layout, and must only read the Mobile IO.
+    ``parser`` only runs once the tablet has confirmed the layout and, after that and after a dropout, once
+    ``is_released``. Until then the updater sends its own held inputs. ``switch``, if given, returns the key of another
+    layout config to show, or ``None``. It runs on each sample of a confirmed layout, including while holding, and must only
+    read the Mobile IO.
     """
 
     layout_path: str | Path | None  # None keeps the current UI and only switches the parser
     parser: Callable[[MobileIO], tuple]
     switch: Callable[[MobileIO], object] | None = None
+
+
+def is_released(m: MobileIO, widgets: list[dict]) -> bool:
+    """Whether every control in a layout is at rest: sticks and sliders that snap to 0 centered, and every button off."""
+    for widget in widgets:
+        if widget["type"] == "button":
+            if any(m.get_button_state(int(channel[1:])) for channel in widget["channels"]):
+                return False
+        elif widget["type"] == "joystick" or (widget["type"] == "slider" and widget["parameters"].get("snap") == 0):
+            # NaN (not reported yet) compares False, so it doesn't count as centered
+            if not all(abs(m.get_axis_state(int(channel[1:]))) < 0.1 for channel in widget["channels"]):
+                return False
+    return True
 
 
 class MobileIOUpdater:
@@ -72,6 +86,8 @@ class MobileIOUpdater:
     """
 
     LAYOUT_RETRY_S = 0.5
+    DROPOUT_S = 0.9  # just under the controllers' 1 s input timeout
+    CENTER_MSG_DELAY_S = 0.5
 
     def __init__(
         self,
@@ -110,6 +126,8 @@ class MobileIOUpdater:
         self.active_key = None  # the layout the tablet last confirmed
         self._wanted_key = None  # a layout it hasn't confirmed yet
         self._retry_at = 0.0  # when an unacknowledged layout may be sent again
+        self._held_since: float | None = None  # set while waiting for the controls to be released
+        self._no_feedback_since: float | None = None
         self._sent_status: tuple[str, str] | None = None  # (text, LED color)
 
     # ------------------------------------------------------------------ main thread
@@ -122,7 +140,8 @@ class MobileIOUpdater:
             self._wanted_key = current if current in self.alternates.get(state, ()) else state
             self._retry_at = 0.0
 
-        if self._wanted_key is None or monotonic() < self._retry_at:
+        # Don't block on a tablet that isn't there
+        if self._wanted_key is None or monotonic() < self._retry_at or self._no_feedback_since is not None:
             return
 
         layout_config = self.layout_configs[self._wanted_key]
@@ -135,6 +154,7 @@ class MobileIOUpdater:
             # A new layout has no status text or LED color: send them again
             self._sent_status = None
             self._retry_at = 0.0
+            self._held_since = monotonic()
         self.active_key, self._wanted_key = self._wanted_key, None
 
     def _status(self) -> tuple[str, str]:
@@ -143,6 +163,8 @@ class MobileIOUpdater:
             if self.base_msg != "":
                 msg += f"\nBase: {self.base_msg}"
             color = self.color
+        if self.active_key is not None and self._held_since is not None and monotonic() - self._held_since > self.CENTER_MSG_DELAY_S:
+            msg += "\nCenter the sticks, release the buttons and turn Torque off to continue"
         return msg, color
 
     def flush(self):
@@ -164,7 +186,15 @@ class MobileIOUpdater:
         self.flush()
 
         if not m.update(timeout_ms):
+            if self._no_feedback_since is None:
+                self._no_feedback_since = monotonic()
             return None
+
+        if self._no_feedback_since is not None:
+            gap, self._no_feedback_since = monotonic() - self._no_feedback_since, None
+            if gap > self.DROPOUT_S:
+                # Decided here and not from the controllers: each has its own timeout, and one may not have tripped
+                self._held_since = monotonic()
 
         if self._wanted_key is not None or self.active_key is None:
             return self._held_inputs(m)
@@ -173,6 +203,9 @@ class MobileIOUpdater:
         if layout_config.switch is not None and (key := layout_config.switch(m)) is not None:
             self._wanted_key, self._retry_at = key, 0.0
             return self._held_inputs(m)
+        if self._held_since is not None and not is_released(m, self._layout_widgets.get(self.active_key, [])):
+            return self._held_inputs(m)
+        self._held_since = None
         return layout_config.parser(m)
 
     def _held_inputs(self, m: MobileIO) -> tuple | None:
