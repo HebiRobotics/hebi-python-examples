@@ -1,28 +1,28 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
-from dataclasses import dataclass
-
-from pathlib import Path
-import numpy as np
+import sys
 import time
-from scipy.spatial.transform import Rotation as R
+import typing
+from dataclasses import dataclass
+from pathlib import Path
+from typing import override
 
 import hebi
-from hebi.util import create_mobile_io
+import numpy as np
 from hebi.arm import GroupManager
+from hebi.util import create_mobile_io
+from scipy.spatial.transform import Rotation as R
 
 from .camera import HebiCamera
 
-import typing
-from typing import override
-
 if typing.TYPE_CHECKING:
-    from typing import Sequence
-    from hebi._internal.mobile_io import MobileIO
+    from collections.abc import Callable, Sequence
+    from typing import Self
+
     from hebi._internal.group import Group
+    from hebi._internal.mobile_io import MobileIO
     from hebi.robot_model import RobotModel
-    from typing import Self, Callable
 
 
 class CameraMast(GroupManager):
@@ -212,9 +212,7 @@ class MastController:
         self.state.receive_inputs(t_now, input)
 
     def transition_to(self, new_state: ControllerState, **kwargs):
-        if not new_state.can_transition_from(self.state):
-            return False
-        elif not self.state.can_transition_to(new_state):
+        if not new_state.can_transition_from(self.state) or not self.state.can_transition_to(new_state):
             return False
         elif isinstance(self.state, type(new_state)):
             return True
@@ -257,10 +255,9 @@ class MastController:
             return True
 
         # Transition to disconnected if no mobile update recieved
-        if not isinstance(self.state, CameraMastDisconnectedState):
-            if (time.time() - self.last_cmd_t) > 1.0:
-                self.transition_to(CameraMastDisconnectedState(self))
-                return True
+        if not isinstance(self.state, CameraMastDisconnectedState) and (time.time() - self.last_cmd_t) > 1.0:
+            self.transition_to(CameraMastDisconnectedState(self))
+            return True
 
         self.state.update()
         return True
@@ -306,7 +303,7 @@ if __name__ == "__main__":
             time.sleep(1)
             m = create_mobile_io(lookup, family)
         except KeyboardInterrupt:
-            exit(0)
+            sys.exit(0)
 
     m.update()
     m.send_layout(layout_file=str(Path(__file__).parent / 'config' / 'layouts' / 'CameraMastControl.json'))

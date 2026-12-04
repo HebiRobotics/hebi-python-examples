@@ -1,40 +1,38 @@
 from __future__ import annotations
 
-import time
 import datetime
 import sys
+import time
+import typing
 from pathlib import Path
 
-import numpy as np
 import hebi
+import numpy as np
 
 from kits.arms.joystick_control_sm import (
     ArmJoystickControl,
     ArmJoystickInputs,
 )
-from .treaded_base_core import TreadedBaseController, TreadyEStopState, TreadyExitState, TreadyInputs
+
+from .mobile_io_manager import (
+    LayoutConfig,
+    MobileIOModes,
+    MobileIOUpdater,
+    update_drive_mode,
+    update_startup_mode,
+)
 from .treaded_base import (
     TreadedBase,
     TreadyInitialState,
     TreadyStartupState,
     TreadyTeleopState,
 )
-
-from .mobile_io_manager import (
-    MobileIOModes,
-    MobileIOUpdater,
-    LayoutConfig,
-    update_drive_mode,
-    update_startup_mode,
-)
-
+from .treaded_base_core import TreadedBaseController, TreadyEStopState, TreadyExitState, TreadyInputs
 from .tready_utils import wait_for_mobile_io
 
-
-import typing
-
 if typing.TYPE_CHECKING:
-    from typing import Callable
+    from collections.abc import Callable
+
     from hebi._internal.mobile_io import MobileIO
 
 
@@ -89,10 +87,9 @@ def make_teleop_layout_configs(drive_layout: Path, arm_layout: Path, gripper_rin
     """The layout configs for driving and for the arm, which swap with the Arm / Drive button (b3).
 
     The driving layout only has the Arm button for the arm. The arm layout has every arm control and holds the base
-    still. Button 3 is momentary on both layouts and switches when it is released. A button still being touched when a
-    different layout loads stays on, so switching on the press would bring the new layout up with its button on, and a
-    toggle can't signal a release. The Gripper button is momentary too: each press toggles the gripper, so sending a
-    layout again can't move it. ``gripper_ring`` says whether to light its ring.
+    still. Button 3 is momentary on both layouts and switches when it is released. The Gripper button is momentary too:
+    each press toggles the gripper, so sending a layout again can't move it. ``gripper_ring`` says whether to light its
+    ring.
     """
     return {
         TreadyTeleopState: LayoutConfig(drive_layout, parse_drive, drive_switch),

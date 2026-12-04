@@ -1,21 +1,22 @@
 from __future__ import annotations
 
-from enum import Enum, auto
+import sys
+import typing
 from dataclasses import dataclass
-from time import time, sleep
-import numpy as np
-from scipy.spatial.transform import Rotation as R
+from enum import Enum, auto
+from time import sleep, time
 
 import hebi
+import numpy as np
 from hebi.util import create_mobile_io
-
-import typing
+from scipy.spatial.transform import Rotation as R
 
 if typing.TYPE_CHECKING:
-    from typing import Callable
-    from numpy.typing import NDArray
+    from collections.abc import Callable
+
     from hebi._internal.mobile_io import MobileIO
     from hebi.arm import Arm, Gripper
+    from numpy.typing import NDArray
 
 
 class ArmControlState(Enum):
@@ -53,9 +54,11 @@ class ArmMobileIOControl:
         gripper: Gripper | None = None,
         homing_time=5.0,
         traj_duration=1.0,
-        xyz_scale: NDArray[np.float64] = np.ones(3),
+        xyz_scale: NDArray[np.float64] | None = None,
     ):
 
+        if xyz_scale is None:
+            xyz_scale = np.ones(3)
         self.namespace = ''
 
         self.state = ArmControlState.STARTUP
@@ -234,7 +237,7 @@ class ArmMobileIOControl:
 
         try:
             joint_target = self.arm.ik_target_xyz_so3(self.last_locked_seed, arm_xyz_target, arm_rot_target)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - any IK failure: hold position
             # Don't let an IK failure stop the command stream (the arm would go limp): hold position
             print(self.namespace + f'IK failed ({e}), holding position')
             print(f'target xyz: {arm_xyz_target}')
@@ -314,8 +317,8 @@ if __name__ == "__main__":
             print('Waiting for mobileIO device to come online...')
             sleep(1)
             m = create_mobile_io(lookup, arm_family)
-        except KeyboardInterrupt as e:
-            exit()
+        except KeyboardInterrupt:
+            sys.exit()
 
     print("mobileIO device found.")
     m.resetUI()
@@ -334,7 +337,7 @@ if __name__ == "__main__":
                 break
             arm_control.update(t, arm_input)
             arm_control.send()
-        except KeyboardInterrupt as e:
+        except KeyboardInterrupt:
             break
 
     arm_control.stop()

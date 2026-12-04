@@ -1,18 +1,16 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
-import time
 import datetime
 import sys
+import time
+from dataclasses import dataclass
 from pathlib import Path
 
+import hebi
 import numpy as np
 from numpy.typing import NDArray
 
-import hebi
-
-from .treaded_base_core import TreadyEStopState, TreadyExitState, TreadyInputs, TreadedBase, TreadedBaseController, ControllerState
-
+from .treaded_base_core import ControllerState, TreadedBase, TreadedBaseController, TreadyEStopState, TreadyExitState, TreadyInputs
 from .tready_utils import wait_for_mobile_io
 
 
@@ -296,10 +294,11 @@ if __name__ == "__main__":
     # This file is running as __main__, a second copy of the state classes above. Use the package's copies,
     # which are the ones mobile_io_manager imports and matches on (otherwise status messages never match).
     from kits.tready.treaded_base import TreadyInitialState, TreadyStartupState, TreadyTeleopState
+
     from .mobile_io_manager import (
         MobileIOUpdater,
-        update_startup_mode,
         update_drive_mode,
+        update_startup_mode,
     )
 
     lookup = hebi.Lookup()
