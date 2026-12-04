@@ -23,6 +23,7 @@ from .treaded_base import (
 from .mobile_io_manager import (
     MobileIOModes,
     MobileIOUpdater,
+    LayoutConfig,
     update_drive_mode,
     update_startup_mode,
 )
@@ -37,14 +38,6 @@ if typing.TYPE_CHECKING:
     from hebi._internal.mobile_io import MobileIO
 
 
-def idle_arm_inputs():
-    # Inputs that cause no arm behavior; sent while the Mobile IO is connected but has no arm controls
-    return ArmJoystickInputs(home=False, delta_xyz=[0, 0, 0], delta_rot_xyz=[0, 0, 0], gripper_closed=False)
-
-
-IDLE_ARM_INPUTS = idle_arm_inputs()
-
-
 # Speed limits for the arm, per control cycle: xyz in meters, rotations in radians
 ARM_XYZ_SCALE = 0.1
 ARM_ROTATE_SCALE = 0.25
@@ -56,12 +49,7 @@ GRIPPER_BTN = 4
 QUIT_BTN = 8
 
 
-def hold_arm_inputs(gripper_closed: bool = False):
-    """Inputs that keep the arm where it is, with the gripper as it was last commanded"""
-    return ArmJoystickInputs(home=False, delta_xyz=[0, 0, 0], delta_rot_xyz=[0, 0, 0], gripper_closed=gripper_closed)
-
-
-def parse_arm_controls(m: MobileIO, gripper_closed: bool):
+def parse_arm_controls(m: MobileIO):
     """Parse the arm layout's controls into arm inputs"""
 
     # Axes can read NaN right after a layout is sent, before the phone reports them: treat that as no input
@@ -72,44 +60,44 @@ def parse_arm_controls(m: MobileIO, gripper_closed: bool):
         home=bool(m.get_button_state(1)),
         delta_xyz=[ARM_XYZ_SCALE * axis(8), -ARM_XYZ_SCALE * axis(7), ARM_XYZ_SCALE * axis(4)],
         delta_rot_xyz=[ARM_ROTATE_SCALE * axis(2), -ARM_ROTATE_SCALE * axis(1), ARM_WRIST_SCALE * axis(3)],
-        gripper_closed=gripper_closed,
+        gripper_toggle=m.get_button_diff(GRIPPER_BTN) == 1,
     )
 
 
-def make_teleop_parsers(switch_layout: Callable, use_gripper: bool = False):
-    """Make the parsers for the driving layout and the arm layout, which swap with the Arm / Drive button (b3).
+def drive_switch(m: MobileIO):
+    # Torque mode needs the flipper sliders, so the arm layout is not available while Torque is on
+    if m.get_button_diff(ARM_BTN) == -1 and not m.get_button_state(TORQUE_BTN):
+        return MobileIOModes.ARM
+
+
+def arm_switch(m: MobileIO):
+    if m.get_button_diff(ARM_BTN) == -1:
+        return TreadyTeleopState
+
+
+def parse_drive(m: MobileIO):
+    # Rear Up / Flatten are not on this layout: button 3 is Arm
+    return update_drive_mode(m, rear_up_btn=None, flatten_btn=None)[0], ArmJoystickInputs.idle()
+
+
+def parse_arm(m: MobileIO):
+    # The base holds still: only Quit is read for it
+    return TreadyInputs(quit=bool(m.get_button_state(QUIT_BTN))), parse_arm_controls(m)
+
+
+def make_teleop_layout_configs(drive_layout: Path, arm_layout: Path, gripper_ring: Callable | None = None):
+    """The layout configs for driving and for the arm, which swap with the Arm / Drive button (b3).
 
     The driving layout only has the Arm button for the arm. The arm layout has every arm control and holds the base
-    still. ``switch_layout`` is ``MobileIOUpdater.switch_layout``. Button 3 is a toggle on both layouts, so a brief tap
-    is not missed, and a new layout starts with its toggles off, so each press is a rising edge. The gripper state is
-    kept here because the Gripper toggle resets whenever the layout changes.
+    still. Button 3 is momentary on both layouts and switches when it is released. A button still being touched when a
+    different layout loads stays on, so switching on the press would bring the new layout up with its button on, and a
+    toggle can't signal a release. The Gripper button is momentary too: each press toggles the gripper, so sending a
+    layout again can't move it. ``gripper_ring`` says whether to light its ring.
     """
-    gripper_closed = False
-
-    def parse_drive(m: MobileIO):
-        # Torque mode needs the flipper sliders, so the arm layout is not available while Torque is on
-        if m.get_button_diff(ARM_BTN) == 1 and not m.get_button_state(TORQUE_BTN):
-            switch_layout(MobileIOModes.ARM)
-            if use_gripper:
-                # Show the held gripper state on the new layout's Gripper toggle
-                m.set_button_output(GRIPPER_BTN, int(gripper_closed))
-            return TreadyInputs(), hold_arm_inputs(gripper_closed)
-
-        # Rear Up / Flatten are not on this layout: button 3 is Arm
-        return update_drive_mode(m, rear_up_btn=None, flatten_btn=None)[0], hold_arm_inputs(gripper_closed)
-
-    def parse_arm(m: MobileIO):
-        nonlocal gripper_closed
-        if m.get_button_diff(ARM_BTN) == 1:
-            switch_layout(TreadyTeleopState)
-            return TreadyInputs(), hold_arm_inputs(gripper_closed)
-
-        if use_gripper and m.get_button_diff(GRIPPER_BTN) != 0:
-            gripper_closed = not gripper_closed
-        # The base holds still: only Quit is read for it
-        return TreadyInputs(quit=bool(m.get_button_state(QUIT_BTN))), parse_arm_controls(m, gripper_closed)
-
-    return parse_drive, parse_arm
+    return {
+        TreadyTeleopState: LayoutConfig(drive_layout, parse_drive, drive_switch),
+        MobileIOModes.ARM: LayoutConfig(arm_layout, parse_arm, arm_switch, gripper_ring),
+    }
 
 
 if __name__ == "__main__":
@@ -119,7 +107,7 @@ if __name__ == "__main__":
     base_cfg = hebi.config.load_config(str(config_dir / sys.argv[1]))
 
     def arm_update_startup_mode(m):
-        return (update_startup_mode(m)[0], IDLE_ARM_INPUTS)
+        return (update_startup_mode(m)[0], ArmJoystickInputs.idle())
 
     base_family = base_cfg.families[0]
 
@@ -150,13 +138,22 @@ if __name__ == "__main__":
     layout_dir = config_dir / "layouts"
     teleop_layout = "TreadwardJoystickArmController.json"
     arm_layout = "TreadwardJoystickArmControlsGripperController.json" if use_gripper else "TreadwardJoystickArmControlsController.json"
-    parse_drive, parse_arm = make_teleop_parsers(lambda key: updater.switch_layout(key), use_gripper)
+
+    def gripper_ring():
+        return {GRIPPER_BTN: arm.end_effector.state == 1.0}
+
     mio_demo_config = {
         TreadyStartupState: (layout_dir / "TreadwardStartupController.json", arm_update_startup_mode),
-        TreadyTeleopState: (layout_dir / teleop_layout, parse_drive),
-        MobileIOModes.ARM: (layout_dir / arm_layout, parse_arm),
+        **make_teleop_layout_configs(layout_dir / teleop_layout, layout_dir / arm_layout, gripper_ring if use_gripper else None),
     }
-    updater = MobileIOUpdater(m, mio_demo_config, idle_inputs=(None, IDLE_ARM_INPUTS))
+    updater = MobileIOUpdater(
+        m,
+        mio_demo_config,
+        quit_button=QUIT_BTN,
+        other_idle_inputs=(ArmJoystickInputs.idle(),),
+        # A dropout or E-stop must not change which controls are under the operator's fingers
+        alternates={TreadyTeleopState: (MobileIOModes.ARM,)},
+    )
 
     base = TreadedBase.from_config(base_cfg)
     base_control = TreadedBaseController(
@@ -190,9 +187,10 @@ if __name__ == "__main__":
 
     base_control.start()
     while base_control.running and arm_control.running:
-        t = time.time()
         try:
             inputs = updater.parse_mobile_io_feedback(m)
+            # After the Mobile IO calls, which can block: an older time would make the arm time out early
+            t = time.time()
             if inputs is None:
                 base_inputs = None
                 arm_inputs = None

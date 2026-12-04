@@ -319,6 +319,7 @@ if __name__ == "__main__":
             TreadyStartupState: (layout_dir / "TreadwardStartupController.json", update_startup_mode),
             TreadyTeleopState: (layout_dir / "TreadwardDriveController.json", update_drive_mode),
         },
+        quit_button=8,
     )
 
     base = TreadedBase.from_config(cfg)

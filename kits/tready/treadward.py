@@ -75,7 +75,7 @@ if __name__ == "__main__":
     base = TreadedBase(treadward_config, base_group, chassis_ramp_time=0.5, flipper_ramp_time=0.1)
     base_control = TreadedBaseControl(base, max_base_speed=0.60)
 
-    updater = MobileIOUpdater(m, mio_demo_config)
+    updater = MobileIOUpdater(m, mio_demo_config, quit_button=8)
     base_control._transition_handlers.append(updater.base_transition_handler)
 
     base_control._update_handlers.append(updater.update_voltage_reading)

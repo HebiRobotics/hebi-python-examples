@@ -62,6 +62,8 @@ if __name__ == "__main__":
             TreadyStartupState: (layout_dir / "TreadwardStartupController.json", update_camera_startup_mode),
             TreadyTeleopState: (layout_dir / "TreadwardCameraDriveController.json", update_camera_drive_mode),
         },
+        quit_button=8,
+        other_idle_inputs=(MastInputs.idle(),),
     )
 
     # Setup Camera Pan/Tilt
@@ -109,10 +111,11 @@ if __name__ == "__main__":
             if inputs is not None:
                 base_inputs, mast_inputs = inputs
 
-                if base_inputs.quit:
-                    break
+                if base_inputs is not None:  # None until the first layout is confirmed
+                    if base_inputs.quit:
+                        break
+                    base_control.receive_inputs(base_inputs)
 
-                base_control.receive_inputs(base_inputs)
                 mast_control.receive_inputs(mast_inputs)
         except KeyboardInterrupt:
             break

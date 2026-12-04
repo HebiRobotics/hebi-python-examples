@@ -12,7 +12,7 @@ import hebi
 
 from kits.arms.ar_control_sm import ArmMobileIOControl, ArmMobileIOInputs
 
-from .treaded_base_core import ChassisVelocity, TreadedBaseController, TreadyEStopState, TreadyExitState, TreadyInputs
+from .treaded_base_core import TreadedBaseController, TreadyEStopState, TreadyExitState
 from .treaded_base import (
     TreadedBase,
     TreadyInitialState,
@@ -22,6 +22,7 @@ from .treaded_base import (
 
 from .mobile_io_manager import (
     MobileIOUpdater,
+    update_drive_mode,
     update_startup_mode,
 )
 
@@ -31,14 +32,6 @@ import typing
 
 if typing.TYPE_CHECKING:
     from hebi._internal.mobile_io import MobileIO
-
-
-def idle_arm_inputs():
-    # Inputs that cause no arm behavior; sent while the Mobile IO is connected but has no arm controls
-    return ArmMobileIOInputs(phone_pos=np.zeros(3), phone_rot=np.eye(3))
-
-
-IDLE_ARM_INPUTS = idle_arm_inputs()
 
 
 def update_ar_arm(m: MobileIO):
@@ -70,84 +63,6 @@ def update_ar_arm(m: MobileIO):
     return arm_inputs
 
 
-def update_drive_mode(m: MobileIO):
-    # Drive buttons, joysticks, and sliders
-    mapping = {
-        "reset_pose_btn": 1,
-        "torque_btn": 2,
-        "height_up_btn": 5,
-        "recenter_btn": 6,
-        "height_down_btn": 7,
-        "quit_demo_btn": 8,
-        "turn_joy": 1,
-        "forward_joy": 2,
-        "front_left_slider": 3,
-        "front_right_slider": 4,
-        "back_left_slider": 5,
-        "back_right_slider": 6,
-    }
-
-    base_inputs = None
-
-    if m.get_button_state(mapping["quit_demo_btn"]):
-        base_inputs = TreadyInputs(quit=True)
-    elif m.get_button_state(mapping["reset_pose_btn"]):
-        base_inputs = TreadyInputs(
-            home=True,
-            torque_mode=m.get_button_state(mapping["torque_btn"]),
-            torque_toggle=(m.get_button_diff(mapping["torque_btn"]) != 0.0),
-        )
-
-    elif m.get_button_state(mapping["recenter_btn"]):
-        base_inputs = TreadyInputs(
-            align_flippers=True,
-            torque_mode=m.get_button_state(mapping["torque_btn"]),
-            torque_toggle=(m.get_button_diff(mapping["torque_btn"]) != 0.0),
-        )
-    else:
-        height_up = m.get_button_state(mapping["height_up_btn"])
-        height_down = m.get_button_state(mapping["height_down_btn"])
-        height = height_up - height_down
-        if height != 0:
-            flippers = [-height / 2] * 4
-        else:
-            flippers = [
-                m.get_axis_state(mapping["front_left_slider"]),
-                m.get_axis_state(mapping["front_right_slider"]),
-                m.get_axis_state(mapping["back_left_slider"]),
-                m.get_axis_state(mapping["back_right_slider"]),
-            ]
-
-        base_inputs = TreadyInputs(
-            base_motion=ChassisVelocity(
-                m.get_axis_state(mapping["forward_joy"]),
-                m.get_axis_state(mapping["turn_joy"]),
-            ),
-            flippers=flippers,
-            torque_mode=m.get_button_state(mapping["torque_btn"]),
-            torque_toggle=(m.get_button_diff(mapping["torque_btn"]) != 0.0),
-        )
-
-    if m.get_button_diff(mapping["torque_btn"]) == 1:
-        axis_vals = [0, -0.5, 1, 1]
-        for i in range(3, 7):
-            if not m.set_snap(i, np.nan):
-                print(f"Failed to set snap for axis {i}")
-            if not m.set_axis_value(i, axis_vals[i - 3]):
-                print(f"Failed to set axis value for axis {i}")
-
-    elif m.get_button_diff(mapping["torque_btn"]) == -1:
-        for i in range(3, 7):
-            if not m.set_snap(i, 0):
-                print(f"Failed to set snap for axis {i}")
-        m.set_axis_label(mapping["front_left_slider"], "FL", blocking=False)
-        m.set_axis_label(mapping["front_right_slider"], "FR", blocking=False)
-        m.set_axis_label(mapping["back_left_slider"], "BL", blocking=False)
-        m.set_axis_label(mapping["back_right_slider"], "BR", blocking=False)
-
-    return base_inputs
-
-
 if __name__ == "__main__":
     lookup = hebi.Lookup()
 
@@ -155,10 +70,10 @@ if __name__ == "__main__":
     base_cfg = hebi.config.load_config(str(config_dir / sys.argv[1]))
 
     def arm_update_startup_mode(m):
-        return (update_startup_mode(m)[0], IDLE_ARM_INPUTS)
+        return (update_startup_mode(m)[0], ArmMobileIOInputs.idle())
 
     def arm_update_drive_mode(m):
-        base_input = update_drive_mode(m)
+        base_input = update_drive_mode(m, rear_up_btn=None, flatten_btn=None)[0]
         arm_input = update_ar_arm(m)
         return (base_input, arm_input)
 
@@ -176,7 +91,8 @@ if __name__ == "__main__":
             TreadyStartupState: (layout_dir / "TreadwardStartupController.json", arm_update_startup_mode),
             TreadyTeleopState: (layout_dir / "TreadwardARArmController.json", arm_update_drive_mode),
         },
-        idle_inputs=(None, IDLE_ARM_INPUTS),
+        quit_button=8,
+        other_idle_inputs=(ArmMobileIOInputs.idle(),),
     )
 
     base = TreadedBase.from_config(base_cfg)

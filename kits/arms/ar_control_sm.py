@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from enum import Enum, auto
 from dataclasses import dataclass
 from time import time, sleep
@@ -27,23 +29,31 @@ class ArmControlState(Enum):
 
 @dataclass(kw_only=True)
 class ArmMobileIOInputs:
-    phone_pos: 'NDArray[np.float32]'
-    phone_rot: 'NDArray[np.float64]'
+    phone_pos: NDArray[np.float32]
+    phone_rot: NDArray[np.float64]
     ar_scaling: float = 1.0
     lock_toggle: bool = False
     locked: bool = True
-    gripper_closed: bool = False
+    gripper_closed: bool | None = False  # None leaves the gripper as it is
     home: bool = False
+
+    @staticmethod
+    def idle() -> ArmMobileIOInputs:
+        """Inputs to send while the Mobile IO is connected but the arm controls mustn't be used.
+
+        The pose is a placeholder, so this must lock the arm: an unlocked arm would track it.
+        """
+        return ArmMobileIOInputs(phone_pos=np.zeros(3), phone_rot=np.eye(3), lock_toggle=True, locked=True, gripper_closed=None)
 
 
 class ArmMobileIOControl:
     def __init__(
         self,
-        arm: 'Arm',
-        gripper: 'Gripper | None' = None,
+        arm: Arm,
+        gripper: Gripper | None = None,
         homing_time=5.0,
         traj_duration=1.0,
-        xyz_scale: 'NDArray[np.float64]' = np.ones(3),
+        xyz_scale: NDArray[np.float64] = np.ones(3),
     ):
 
         self.namespace = ''
@@ -61,7 +71,7 @@ class ArmMobileIOControl:
         home_orientation = R.from_euler('z', np.pi / 2) * R.from_euler('x', np.pi)
         self.set_arm_home(np.array([0.5, 0.0, 0.0]), home_orientation.as_matrix())
 
-        self._transition_handlers: 'list[Callable[[ArmMobileIOControl, ArmControlState], None]]' = []
+        self._transition_handlers: list[Callable[[ArmMobileIOControl, ArmControlState], None]] = []
         self.last_cmd_t = time()
         # Feedback buffers are empty (NaN or zeros) until the modules first answer: don't command from them
         self.have_feedback = False
@@ -80,7 +90,7 @@ class ArmMobileIOControl:
         if self.gripper:
             self.gripper.send()
 
-    def update(self, t_now: float, arm_input: 'ArmMobileIOInputs | None'):
+    def update(self, t_now: float, arm_input: ArmMobileIOInputs | None):
         if self.arm.update():
             self.have_feedback = True
 
@@ -148,7 +158,7 @@ class ArmMobileIOControl:
             if (arm_goal := self.compute_arm_goal(arm_input)) is not None:
                 self.arm.set_goal(arm_goal)
 
-        if self.gripper is not None:
+        if self.gripper is not None and arm_input.gripper_closed is not None:
             gripper_closed = self.gripper.state == 1.0
             if arm_input.gripper_closed and not gripper_closed:
                 print('Gripper Close')
@@ -245,7 +255,7 @@ class ArmMobileIOControl:
         self.transition_to(time(), self.state.EXIT)
 
 
-def setup_mobile_io(m: 'MobileIO'):
+def setup_mobile_io(m: MobileIO):
     m.set_button_label(1, '⟲')
     m.set_button_label(5, 'lock')
     m.set_button_mode(5, 1)
@@ -254,7 +264,7 @@ def setup_mobile_io(m: 'MobileIO'):
     m.set_button_label(8, '❌')
 
 
-def parse_mobile_feedback(m: 'MobileIO'):
+def parse_mobile_feedback(m: MobileIO):
     if not m.update(0.0):
         return False, None
 
