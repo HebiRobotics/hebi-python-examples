@@ -221,6 +221,7 @@ class ArmDemo:
 
     def __init__(self, monkeypatch, directory, use_gripper=False):
         from kits.tready import mobile_io_manager as mm
+        from kits.tready.treaded_base import TreadyTeleopState
         from kits.arms.joystick_control_sm import ArmJoystickInputs
         from kits.tready.treaded_base_arm_joystick_control import make_teleop_layout_configs
 
@@ -237,6 +238,7 @@ class ArmDemo:
             ),
             quit_button=8,
             other_idle_inputs=(ArmJoystickInputs.idle(),),
+            alternates={TreadyTeleopState: (self.ARM,)},
         )
         self.enter("TreadyTeleopState")
         self.poll()
@@ -346,6 +348,21 @@ def test_joystick_arm_layout_unavailable_in_torque_mode(demo):
     assert base.torque_mode and demo.showing == "drive.json"
 
 
+@pytest.mark.parametrize("pause", ["Disconnected", "TreadyEStopState"])
+@pytest.mark.parametrize("layout", ["arm.json", "drive.json"])
+def test_resume_keeps_the_layout_being_used(demo, pause, layout):
+    """A dropout flipped the tablet from the arm layout to the driving layout under the operator's fingers."""
+    if layout == "arm.json":
+        demo.to_arm()
+    demo.tablet.sent.clear()
+    demo.enter(pause)
+    demo.poll()
+    demo.enter("TreadyTeleopState")
+    demo.poll()
+    assert demo.showing == layout
+    assert demo.tablet.layouts() == [layout]  # still re-sent, in case the app lost it
+
+
 def test_unconfirmed_layout_holds_and_is_retried(demo):
     """The parser switched even if the tablet never got the layout, so the Rotate stick could drive the base."""
     demo.poll()
@@ -377,12 +394,13 @@ def test_gripper_toggles_once_per_press_and_only_from_a_press(gripper_demo):
     demo.tablet.press(b4=0)
     demo.poll()
     assert demo.gripper.state == 1.0
-    # A reconnect re-sends the driving layout, unconfirmed at first: nothing sends a gripper command
+    # Re-sent on reconnect and unconfirmed, then switching away and back: nothing sends a gripper command
     demo.tablet.confirms = False
     demo.enter("TreadyTeleopState")
     assert_no_motion(demo.poll())
     demo.tablet.confirms = True
-    inputs = demo.poll(dt=1.0)[1]
+    demo.poll(dt=1.0)
+    inputs = demo.tap_switch()[1]
     assert demo.showing == "drive.json" and inputs.gripper_closed is None and not inputs.gripper_toggle
     demo.to_arm()
     demo.tablet.press(b4=1)

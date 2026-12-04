@@ -146,6 +146,8 @@ if __name__ == "__main__":
         mio_demo_config,
         quit_button=QUIT_BTN,
         other_idle_inputs=(ArmJoystickInputs.idle(),),
+        # A dropout or E-stop must not change which controls are under the operator's fingers
+        alternates={TreadyTeleopState: (MobileIOModes.ARM,)},
     )
 
     base = TreadedBase.from_config(base_cfg)

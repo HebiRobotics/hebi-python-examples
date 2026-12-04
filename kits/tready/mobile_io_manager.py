@@ -67,6 +67,8 @@ class MobileIOUpdater:
     :param demo_config: Maps a state class (shown when entering that state) or a ``MobileIOModes`` member (shown when a
         layout config's ``switch`` returns it) to a ``LayoutConfig``, or to its ``(layout, parser)``.
     :param quit_button: The button that quits, on every layout of the demo. It is read while the parser mustn't run.
+    :param alternates: Other layouts that may stay up when a state is entered, so that e.g. resuming after a dropout
+        doesn't swap the controls under the operator's fingers.
     """
 
     LAYOUT_RETRY_S = 0.5
@@ -78,6 +80,7 @@ class MobileIOUpdater:
         *,
         quit_button: int,
         other_idle_inputs: tuple = (),
+        alternates: Mapping[type[ControllerState], tuple] | None = None,
     ):
 
         self.m = mobile_io
@@ -89,6 +92,7 @@ class MobileIOUpdater:
             for key, layout_config in self.layout_configs.items()
             if layout_config.layout_path is not None
         }
+        self.alternates = dict(alternates or {})
         # While holding, one entry for each controller after the base: inputs that cause no motion or other change
         self.other_idle_inputs = tuple(other_idle_inputs)
 
@@ -114,7 +118,8 @@ class MobileIOUpdater:
         with self._lock:
             state, self._pending_state = self._pending_state, None
         if state is not None:
-            self._wanted_key = state
+            current = self.active_key if self._wanted_key is None else self._wanted_key
+            self._wanted_key = current if current in self.alternates.get(state, ()) else state
             self._retry_at = 0.0
 
         if self._wanted_key is None or monotonic() < self._retry_at:
