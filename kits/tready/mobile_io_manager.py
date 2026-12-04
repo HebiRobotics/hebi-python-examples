@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 from enum import Enum, auto
 import threading
@@ -70,6 +71,18 @@ def is_released(m: MobileIO, widgets: list[dict]) -> bool:
             if not all(abs(m.get_axis_state(int(channel[1:]))) < 0.1 for channel in widget["channels"]):
                 return False
     return True
+
+
+def compose_layout(layout: list[dict], text: str, color: str) -> list[dict]:
+    """A copy of ``layout`` that sets the status text and LED border color itself, so it can't arrive without them."""
+    # The "led" widget covers the screen without blocking touches. First in the list, ahead of the controls.
+    led = {"id": "led", "channels": ["led"], "type": "led", "x": -1.0, "y": -1.0, "width": 1.0, "height": 1.0}
+    led["parameters"] = {"color": color}
+    widgets = [copy.deepcopy(widget) for widget in layout if widget["type"] != "led"]
+    for widget in widgets:
+        if widget["type"] == "text display":
+            widget["parameters"]["text"] = [text]
+    return [led, *widgets]
 
 
 class MobileIOUpdater:
@@ -147,12 +160,14 @@ class MobileIOUpdater:
         layout_config = self.layout_configs[self._wanted_key]
         if layout_config.layout_path is not None:
             print(f'Sending layout to Mobile IO: "{layout_config.layout_path}"')
-            if not self.m.send_layout(layout=self._layout_widgets[self._wanted_key]):
+            msg, color = self._status()
+            layout = compose_layout(self._layout_widgets[self._wanted_key], msg, color)
+            if not self.m.send_layout(layout=layout):
                 print("[mobileIO] Layout not confirmed, retrying")
                 self._retry_at = monotonic() + self.LAYOUT_RETRY_S
                 return
-            # A new layout has no status text or LED color: send them again
-            self._sent_status = None
+            print("[mobileIO] " + msg)
+            self._sent_status = (msg, color)
             self._retry_at = 0.0
             self._held_since = monotonic()
         self.active_key, self._wanted_key = self._wanted_key, None
@@ -177,9 +192,12 @@ class MobileIOUpdater:
             self.m.set_axis_label(axis, label, blocking=False)
 
         status = self._status()
-        if status != self._sent_status:
-            set_mobile_io_instructions(self.m, *status)
-            self._sent_status = status
+        msg, color = status
+        if self._sent_status is None or msg != self._sent_status[0]:
+            set_mobile_io_instructions(self.m, msg, color)
+        elif color != self._sent_status[1]:
+            self.m.set_led_color(color, blocking=False)
+        self._sent_status = status
 
     def parse_mobile_io_feedback(self, m: MobileIO, timeout_ms=0.0):
         """Send pending UI changes, then parse one sample. ``None`` means no sample arrived."""

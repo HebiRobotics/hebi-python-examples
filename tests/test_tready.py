@@ -164,6 +164,8 @@ class FakeTablet:
         self.sent = []  # ("layout", name), ("led", color), or ("cmd", None)
         self.confirms, self.online = True, True
         self.axes, self.buttons, self.prev = {}, {}, {}
+        self.texts = []  # the text display's contents in each layout sent
+        self.colors = []  # the LED widgets' colors in each layout sent
         tablet = self
 
         class Group:
@@ -177,6 +179,8 @@ class FakeTablet:
             def send_layout(self, layout_file=None, layout=None, timeout_ms=None):
                 display = next(w for w in layout if w["type"] == "text display")
                 tablet.sent.append(("layout", display["id"]))
+                tablet.texts.append(display["parameters"]["text"][0])
+                tablet.colors.append([w["parameters"]["color"] for w in layout if w["type"] == "led"])
                 return tablet.confirms
 
         class RecordingMobileIO(MobileIO):
@@ -361,6 +365,61 @@ def test_resume_keeps_the_layout_being_used(demo, pause, layout):
     demo.poll()
     assert demo.showing == layout
     assert demo.tablet.layouts() == [layout]  # still re-sent, in case the app lost it
+
+
+def test_every_layout_sets_the_led_itself(demo):
+    """The LED border was lost when switching between Drive and Arm: a new layout clears it."""
+    demo.poll()
+    for _ in range(2):
+        demo.tablet.sent.clear()
+        demo.tablet.colors.clear()
+        demo.tap_switch()
+        assert demo.tablet.colors == [["green"]]
+        assert not any(kind == "led" for kind, _ in demo.tablet.sent), "no separate LED command"
+
+
+def test_color_change_without_a_new_layout_is_sent(demo):
+    demo.poll()
+    demo.tablet.sent.clear()
+    demo.updater.color = "red"
+    demo.poll()
+    assert [value for kind, value in demo.tablet.sent if kind == "led"] == ["red"]
+
+
+def test_compose_layout_leaves_the_loaded_layout_alone():
+    from kits.tready.mobile_io_manager import compose_layout
+
+    for path in sorted((CONFIG_DIR / "layouts").glob("*.json")):
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+        original = json.dumps(loaded)
+        sent = compose_layout(loaded, "status", "blue")
+        assert json.dumps(loaded) == original, path.name
+        assert [w["parameters"]["text"] for w in sent if w["type"] == "text display"] == [["status"]], path.name
+        assert sent[0]["type"] == "led" and sent[0]["parameters"] == {"color": "blue"}
+        assert len({w["id"] for w in sent}) == len(sent), f"{path.name}: widget ids must be unique"
+    # A layout file with its own LED widget gets one, with the current color
+    again = compose_layout(sent, "status", "red")
+    assert [w["parameters"]["color"] for w in again if w["type"] == "led"] == ["red"]
+
+
+def test_status_text_is_sent_inside_the_layout(demo):
+    demo.poll()
+    demo.tablet.sent.clear()
+    demo.tablet.texts.clear()
+    demo.updater.voltage = 33.0
+    demo.enter("TreadyTeleopState")
+    demo.poll()
+    assert demo.tablet.texts == ["Battery: 33.00V\nBase: Robot Ready to Control"]
+    # Not appended again afterwards, which would take another two sends
+    assert [kind for kind, _ in demo.tablet.sent] == ["layout"]
+    # The loaded layout isn't modified, and later changes are still sent
+    assert all(
+        w["parameters"]["text"] == [""] for w in demo.updater._layout_widgets[demo.updater.active_key] if w["type"] == "text display"
+    )
+    demo.tablet.sent.clear()
+    demo.updater.voltage = 32.5
+    demo.poll()
+    assert len(demo.tablet.sent) == 4, "LED, clear text, add text"
 
 
 def test_hold_rules_come_from_the_layout():
