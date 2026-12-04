@@ -92,7 +92,7 @@ def test_mast_survives_nan_orientation(imitation, monkeypatch):
 
 
 def test_mast_trajectory_starts_at_zero_acceleration():
-    """A18: the mast trajectory used the commanded *effort* as its starting acceleration."""
+    """The mast trajectory used the commanded *effort* as its starting acceleration."""
     from kits.tready.treadward_sampler import CoreSampler
 
     stub = SimpleNamespace(
