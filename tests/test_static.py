@@ -106,3 +106,21 @@ def test_treadward_control_selector_targets_exist():
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and re.fullmatch(r"kits(\.\w+)+", node.value)
     ]
     assert modules and all(importlib.util.find_spec(m) is not None for m in modules), modules
+
+
+def test_only_the_controller_transitions_states():
+    """States and demos never call the Controller's _transition_to: update() returns the next state, and the
+    Controller applies it (kits/common/state_machine.py). receive_inputs() records requests; it never transitions."""
+    offenders = []
+    for path in sorted(KITS.rglob("*.py")):
+        if path == KITS / "common" / "state_machine.py":
+            continue
+        tree = ast.parse(path.read_text(), filename=str(path))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in ("transition_to", "_transition_to")
+            ):
+                offenders.append(f"{path.relative_to(REPO_ROOT)}:{node.lineno}")
+    assert not offenders, f"_transition_to called outside the Controller: {offenders}"
