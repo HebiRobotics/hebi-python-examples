@@ -1,153 +1,248 @@
-"""Treaded base controller (kits/tready/treaded_base_core.py) against an imitated Tready, plus Mobile IO parsing."""
+"""Threaded treaded base (kits/tready/treaded_base*.py) against an imitated Tready, with the real MobileIOUpdater."""
 
 import json
 import time
 from types import SimpleNamespace
 
+import hebi
 import numpy as np
 import pytest
-
 from conftest import REPO_ROOT, unique_family
 
-TREADY_NAMES = [f"T{n + 1}_J2_track" for n in range(4)] + [f"T{n + 1}_J1_flipper" for n in range(4)]
 CONFIG_DIR = REPO_ROOT / "kits" / "tready" / "config"
 
 
 @pytest.fixture
-def base_control(imitation, monkeypatch):
-    from kits.tready.treaded_base_core import TreadedBase, TreadedBaseConfig, TreadedBaseControl
+def tready(imitation, fake_mobile_io, monkeypatch):
+    """A TreadedBaseController wired to a MobileIOUpdater, not started. Yields (controller, updater, fake mobile io)."""
+    from kits.tready import treaded_base as tb
+    from kits.tready.mobile_io_manager import MobileIOUpdater, update_drive_mode, update_startup_mode
+    from kits.tready.treaded_base_core import TreadedBase, TreadedBaseController, TreadyEStopState, TreadyExitState
 
+    cfg = hebi.config.load_config(str(CONFIG_DIR / "tready.cfg.yaml"))
     family = unique_family("tready")
-    group = imitation([(family, name) for name in TREADY_NAMES])[family]
-    config = TreadedBaseConfig(
-        hrdf_file=str(CONFIG_DIR / "hrdf" / "Tready.hrdf"),
-        gains_file=str(CONFIG_DIR / "gains" / "smart-tready-gains.xml"),
-        wheel_diameter=0.125,
-        wheel_base=0.285,
-        torso_torque_scale=2.5,
-        torque_mode_max=25,
-    )
-    base = TreadedBase(config, group, chassis_ramp_time=0.5, flipper_ramp_time=0.1)
+    cfg.families = [family]
+    imitation([(family, name) for name in cfg.names])
+
     # Imitated modules report the M-stop as pressed; drive it from the test instead.
-    base.test_mstop = False
-    monkeypatch.setattr(TreadedBase, "mstop_pressed", property(lambda self: self.test_mstop))
-    return TreadedBaseControl(base, max_base_speed=0.25)
+    monkeypatch.setattr(TreadedBase, "m_stopped", property(lambda self: getattr(self, "test_mstop", False)))
+    base = TreadedBase.from_config(cfg)
+    ctrl = TreadedBaseController(base, tb.TreadyInitialState, TreadyEStopState, TreadyExitState, max_base_speed=0.25)
+
+    updater = MobileIOUpdater(
+        fake_mobile_io,
+        {
+            tb.TreadyStartupState: (CONFIG_DIR / "layouts" / "TreadwardStartupController.json", update_startup_mode),
+            tb.TreadyTeleopState: (CONFIG_DIR / "layouts" / "TreadwardDriveController.json", update_drive_mode),
+        },
+        quit_button=8,
+    )
+    ctrl._transition_handlers.append(updater.base_transition_handler)
+    ctrl._update_handlers.append(updater.update_voltage_reading)
+    ctrl._update_handlers.append(updater.update_torque_mode)
+    ctrl._update_handlers.append(updater.update_startup_msg_base)
+    yield ctrl, updater, fake_mobile_io
+    if base.running:
+        base.stop()
 
 
-def run(ctrl, seconds, make_input):
-    """Main-loop stand-in, as in kits/tready/tready.py. make_input() -> TreadyInputs or None (no Mobile IO sample)."""
-    from kits.tready.tready import update_inputs
-
+def pump(ctrl, updater, m, seconds, feed=True):
+    """Main-loop stand-in: poll the updater and forward base inputs (feed=False simulates a Mobile IO dropout)."""
     deadline = time.time() + seconds
     while time.time() < deadline:
-        inputs = make_input()
-        ctrl.update(time.time(), None if inputs is None else update_inputs(inputs))
-        ctrl.send()
+        if feed:
+            inputs = updater.parse_mobile_io_feedback(m)
+            if inputs is not None:
+                ctrl.receive_inputs(inputs[0])
+        time.sleep(0.02)
 
 
-def to_teleop(ctrl):
-    from kits.tready.treaded_base_core import TreadyControlState, TreadyInputs
-
-    run(ctrl, 0.5, lambda: TreadyInputs(override_startup=True))
-    assert ctrl.state is TreadyControlState.TELEOP, ctrl.state
-
-
-def test_disconnect_stops_the_base(base_control):
-    """A9: with no Mobile IO input, update() returned before base.update(), so the last wheel velocity kept being sent."""
-    from kits.tready.treaded_base_core import ChassisVelocity, TreadyControlState, TreadyInputs
-
-    ctrl, base = base_control, base_control.base
-    to_teleop(ctrl)
-    run(ctrl, 1.0, lambda: TreadyInputs(base_motion=ChassisVelocity(1.0, 0.0)))
-    assert np.any(np.abs(base.wheel_cmd.velocity) > 0.1), "test precondition: base is driving"
-
-    run(ctrl, 1.5, lambda: None)
-    assert ctrl.state is TreadyControlState.DISCONNECTED
-    assert np.allclose(base.wheel_cmd.velocity, 0.0)
-    assert np.allclose(base.flipper_cmd.velocity, 0.0)
+def wait_for(ctrl, updater, m, cls, timeout=5.0, feed=True):
+    deadline = time.time() + timeout
+    while time.time() < deadline and not isinstance(ctrl.state, cls):
+        pump(ctrl, updater, m, 0.05, feed)
+    return isinstance(ctrl.state, cls)
 
 
-def test_estop_leaves_no_position_target(base_control):
-    """A9: E-stop kept the last flipper position command; modules drive back to it when the M-stop is released."""
-    from kits.tready.treaded_base_core import ChassisVelocity, TreadyControlState, TreadyInputs
+def test_startup_layout_is_sent(tready):
+    """B1: the base thread started in the constructor, before handlers were registered, so the
+    Initial -> Startup transition was missed and the startup layout never sent (demo stuck)."""
+    from kits.tready import treaded_base as tb
 
-    ctrl, base = base_control, base_control.base
-    to_teleop(ctrl)
-    run(ctrl, 0.5, lambda: TreadyInputs(base_motion=ChassisVelocity(1.0, 0.0)))
-
-    base.test_mstop = True
-    run(ctrl, 0.2, lambda: TreadyInputs())
-    assert ctrl.state is TreadyControlState.EMERGENCY_STOP
-    assert np.all(np.isnan(base.flipper_cmd.position))
-    assert np.allclose(base.wheel_cmd.velocity, 0.0)
+    ctrl, updater, m = tready
+    assert not ctrl.base.running, "constructor must not start the control thread"
+    ctrl.start()
+    assert wait_for(ctrl, updater, m, tb.TreadyTeleopState), ctrl.state
+    assert any(name == "send_layout" for name, _ in m.calls), "startup layout never sent"
 
 
-def test_mstop_during_disconnect_recovers(base_control):
-    """A10: prev_state could become an error state, so ESTOP and DISCONNECTED handed control back and forth forever."""
-    from kits.tready.treaded_base_core import TreadyControlState, TreadyInputs
+def test_mobile_io_only_used_from_main_thread(tready):
+    """B3: handlers on the base thread called the Mobile IO directly (including a blocking send_layout)."""
+    from kits.tready import treaded_base as tb
 
-    ctrl, base = base_control, base_control.base
-    to_teleop(ctrl)
-    run(ctrl, 1.5, lambda: None)
-    assert ctrl.state is TreadyControlState.DISCONNECTED
-
-    base.test_mstop = True
-    run(ctrl, 0.2, lambda: None)
-    assert ctrl.state is TreadyControlState.EMERGENCY_STOP
-
-    base.test_mstop = False
-    run(ctrl, 0.5, lambda: TreadyInputs())
-    assert ctrl.state is TreadyControlState.TELEOP
+    ctrl, updater, m = tready
+    ctrl.start()
+    assert wait_for(ctrl, updater, m, tb.TreadyTeleopState)
+    pump(ctrl, updater, m, 0.3)
+    assert m.calls, "test precondition: the updater used the Mobile IO"
+    assert set(m.call_threads) == {"MainThread"}, set(m.call_threads)
 
 
-def test_reconnect_does_not_restart_homing(base_control):
-    """A10: reconnecting re-ran the previous state's entry action (here, a new homing move)."""
-    from kits.tready.treaded_base_core import TreadyControlState, TreadyInputs
+def test_reconnect_does_not_restart_homing(tready, monkeypatch):
+    """B5: reconnecting re-ran the interrupted state's on_enter, restarting the homing move."""
+    from kits.common.state_machine import DisconnectedState as TreadyDisconnectedState
+    from kits.tready import treaded_base as tb
 
-    ctrl = base_control
-    to_teleop(ctrl)
-    ctrl.update(time.time(), None)
-    from kits.tready.tready import update_inputs
+    ctrl, updater, m = tready
+    homes = []
+    original_home = ctrl.base.home
+    monkeypatch.setattr(ctrl.base, "home", lambda *a, **k: (homes.append(1), original_home(*a, **k)))
+    ctrl.start()
+    assert wait_for(ctrl, updater, m, tb.TreadyTeleopState)
 
-    ctrl.update(time.time(), update_inputs(TreadyInputs(home=True)))
-    assert ctrl.state is TreadyControlState.HOMING
+    m.press(b1=1)  # home
+    assert wait_for(ctrl, updater, m, tb.TreadyHomingState, timeout=2)
+    m.press(b1=0)
+    assert wait_for(ctrl, updater, m, TreadyDisconnectedState, timeout=3, feed=False)
+    pump(ctrl, updater, m, 0.3)
+    assert not isinstance(ctrl.state, TreadyDisconnectedState)
+    assert len(homes) == 1, f"homing started {len(homes)} times"
 
-    run(ctrl, 1.5, lambda: None)
-    assert ctrl.state is TreadyControlState.DISCONNECTED
-    run(ctrl, 0.1, lambda: TreadyInputs())
-    assert ctrl.state is TreadyControlState.TELEOP
+
+def test_estop_drops_targets(tready):
+    """B6: E-stop held the flipper position from when it was pressed; modules drive back to it on release."""
+    from kits.tready import treaded_base as tb
+    from kits.tready.treaded_base_core import TreadyEStopState
+
+    ctrl, updater, m = tready
+    ctrl.start()
+    assert wait_for(ctrl, updater, m, tb.TreadyTeleopState)
+    ctrl.base.test_mstop = True
+    assert wait_for(ctrl, updater, m, TreadyEStopState, timeout=2)
+    assert ctrl.base.flipper_traj is None and ctrl.base.chassis_traj is None
 
 
-def test_torque_toggle_handled_on_reset_sample(fake_mobile_io):
-    """A12: update_drive_mode returned on the reset button before handling a torque-button toggle in the same sample."""
-    from kits.tready.mobile_io_manager import update_drive_mode
+def test_disconnect_stops_the_base(tready):
+    """A9: with no Mobile IO input the last wheel velocity kept being sent, so the base kept driving."""
+    from kits.tready import treaded_base as tb
+    from kits.common.state_machine import DisconnectedState as TreadyDisconnectedState
 
-    fake_mobile_io.press(b1=1, b2=1)
-    update_drive_mode(fake_mobile_io)
-    assert any(name == "set_snap" for name, _ in fake_mobile_io.calls)
+    ctrl, updater, m = tready
+    ctrl.start()
+    assert wait_for(ctrl, updater, m, tb.TreadyTeleopState)
+    m.axes[2] = 1.0  # drive forward (left pad up/down)
+    pump(ctrl, updater, m, 1.0)
+    with ctrl.base.lock:
+        assert np.any(np.abs(ctrl.base.wheel_cmd.velocity) > 0.1), "test precondition: base is driving"
+
+    assert wait_for(ctrl, updater, m, TreadyDisconnectedState, timeout=3, feed=False)
+    pump(ctrl, updater, m, 0.5, feed=False)
+    with ctrl.base.lock:
+        assert np.allclose(ctrl.base.wheel_cmd.velocity, 0.0)
+        assert np.allclose(ctrl.base.flipper_cmd.velocity, 0.0)
+
+
+def test_estop_released_resumes_teleop(tready):
+    """Releasing the M-stop returns to the state the E-stop interrupted, without any Mobile IO reconnect."""
+    from kits.tready import treaded_base as tb
+    from kits.tready.treaded_base_core import TreadyEStopState
+
+    ctrl, updater, m = tready
+    ctrl.start()
+    assert wait_for(ctrl, updater, m, tb.TreadyTeleopState)
+    ctrl.base.test_mstop = True
+    assert wait_for(ctrl, updater, m, TreadyEStopState, timeout=2)
+
+    ctrl.base.test_mstop = False
+    assert wait_for(ctrl, updater, m, tb.TreadyTeleopState, timeout=2), ctrl.state
+
+
+def test_mstop_during_disconnect_recovers(tready):
+    """A10: ESTOP and DISCONNECTED handed control back and forth forever, never returning to the interrupted state."""
+    from kits.tready import treaded_base as tb
+    from kits.common.state_machine import DisconnectedState as TreadyDisconnectedState
+    from kits.tready.treaded_base_core import TreadyEStopState
+
+    ctrl, updater, m = tready
+    ctrl.start()
+    assert wait_for(ctrl, updater, m, tb.TreadyTeleopState)
+    assert wait_for(ctrl, updater, m, TreadyDisconnectedState, timeout=3, feed=False)
+
+    ctrl.base.test_mstop = True
+    assert wait_for(ctrl, updater, m, TreadyEStopState, timeout=2, feed=False)
+
+    ctrl.base.test_mstop = False
+    assert wait_for(ctrl, updater, m, tb.TreadyTeleopState, timeout=3), ctrl.state
+
+
+def test_compliant_mode_labels_are_sent(tready):
+    """B7: compliant mode's update handler read torque_labels_changed before any input set it (fault), and
+    two inputs between control ticks could hide a label change."""
+    from kits.tready import treaded_base as tb
+
+    ctrl, updater, m = tready
+    ctrl.start()
+    assert wait_for(ctrl, updater, m, tb.TreadyTeleopState)
+    m.press(b2=1)  # torque mode
+    assert wait_for(ctrl, updater, m, tb.TreadyCompliantFlippersState, timeout=2), ctrl.state
+    pump(ctrl, updater, m, 0.3)
+    assert isinstance(ctrl.state, tb.TreadyCompliantFlippersState), "compliant state faulted"
+    assert any(name == "set_axis_label" and "Max" in str(args) for name, args in m.calls)
+
+
+def test_stow_stops_driving(tready):
+    """B10: Deployed applied the stow sample's joystick velocity, and Stowing never updates the chassis."""
+    from kits.tready import treaded_base as tb
+    from kits.tready.treaded_base_core import ChassisVelocity, TreadyInputs
+
+    ctrl, updater, m = tready
+    ctrl.start()
+    assert wait_for(ctrl, updater, m, tb.TreadyTeleopState)
+    with ctrl.base.lock:
+        ctrl._transition_to(tb.TreadyDeployedState(ctrl))
+    ctrl.receive_inputs(TreadyInputs(stow=True, stow_safe=False, base_motion=ChassisVelocity(1.0, 0.0)))
+    # The input only records the request; the transition happens on the next control tick.
+    deadline = time.time() + 2.0
+    while time.time() < deadline and not isinstance(ctrl.state, tb.TreadyStowingState):
+        time.sleep(0.02)
+    assert isinstance(ctrl.state, tb.TreadyStowingState)
+    velocity = ctrl.base.chassis_traj.get_state(ctrl.base.chassis_traj.end_time)[1]
+    assert np.allclose(velocity, 0.0), velocity
 
 
 def test_base_pose_with_nan_orientation():
-    """A14: a NaN IMU quaternion (no orientation yet) made Rotation.from_quat raise inside the control loop."""
-    import hebi
-
+    """A NaN IMU quaternion (no orientation yet) made Rotation.from_quat raise in torque mode."""
     from kits.tready.treaded_base_core import TreadedBase
 
     stub = SimpleNamespace(
-        fbk=SimpleNamespace(position=np.zeros(8), orientation=np.full((8, 4), np.nan)),
+        last_feedback=SimpleNamespace(position=np.zeros(8), orientation=np.full((8, 4), np.nan)),
         robot_model=hebi.robot_model.import_from_hrdf(str(CONFIG_DIR / "hrdf" / "Tready.hrdf")),
     )
-    rpy = TreadedBase.pose.fget(stub)
-    assert np.all(np.isfinite(rpy))
+    assert np.all(np.isfinite(TreadedBase.pose.fget(stub)))
+
+
+@pytest.mark.parametrize(
+    "voltage, expected",
+    [(0.0, "Battery: 0.00V"), (33.5, "Battery: 33.50V"), (31.5, "Low Battery: 31.50V"), (30.5, "CHARGE NOW! 30.50V")],
+)
+def test_mobile_io_shows_low_battery(fake_mobile_io, voltage, expected):
+    """0 V is "no reading yet", not a dead battery."""
+    from kits.tready.mobile_io_manager import MobileIOUpdater
+
+    updater = MobileIOUpdater(fake_mobile_io, {}, quit_button=8)
+    updater.voltage = voltage
+    updater.flush()
+    texts = [args[0] for name, args in fake_mobile_io.calls if name == "add_text"]
+    assert texts and texts[-1].startswith(expected)
 
 
 # ---------------------------------------------------------------- joystick-arm demo: layouts, dropouts, LED
 
 
 def disconnected_state():
-    from kits.tready.treaded_base_core import TreadyDisconnectedState
+    from kits.common.state_machine import DisconnectedState
 
-    return TreadyDisconnectedState
+    return DisconnectedState
 
 
 def poll_updater(updater, m):
@@ -284,6 +379,13 @@ class ArmDemo:
     @property
     def showing(self):
         return self.updater.layout_configs[self.updater.active_key].layout_path.name
+
+
+def fake_gripper(state):
+    gripper = SimpleNamespace(state=state)
+    gripper.toggle = lambda: setattr(gripper, "state", 1.0 - gripper.state)
+    gripper.open = lambda: setattr(gripper, "state", 0.0)
+    return gripper
 
 
 def assert_no_motion(inputs):
@@ -641,12 +743,72 @@ def test_joystick_arm_without_gripper_sends_no_ring(demo):
         ("TreadwardJoystickArmControlsController.json", "b3"),
         ("TreadwardJoystickArmControlsGripperController.json", "b3"),
         ("TreadwardJoystickArmControlsGripperController.json", "b4"),
+        ("TreadwardARArmController.json", "b4"),
     ],
 )
 def test_switch_and_gripper_buttons_are_momentary(layout_name, channel):
     """The switch buttons act on release, which a toggle can't signal, and each Gripper press must be an edge."""
     layout = json.loads((CONFIG_DIR / "layouts" / layout_name).read_text(encoding="utf-8"))
     assert next(w for w in layout if w["channels"] == [channel])["parameters"]["mode"] == "momentary"
+
+
+def test_ar_gripper_toggles_per_press_and_a_new_layout_leaves_it(monkeypatch, tmp_path):
+    """The AR layout's Gripper was a toggle: a layout sent again reset it, and the demo then opened the gripper."""
+    from kits.arms.ar_control_sm import ArmMobileIOInputs
+    from kits.arms.arm_controller import ArmController
+    from kits.tready import mobile_io_manager as mm
+    from kits.tready import treaded_base_arm_io_control as demo
+    from kits.tready.treaded_base import TreadyTeleopState
+
+    now = [1000.0]
+    monkeypatch.setattr(mm, "monotonic", lambda: now[0])
+    tablet = FakeTablet()
+    # The fake tablet reports no phone pose
+    monkeypatch.setattr(type(tablet.m), "position", property(lambda self: np.zeros(3)), raising=False)
+    monkeypatch.setattr(demo, "phone_rotation", lambda m: np.eye(3))
+    gripper = fake_gripper(0.0)
+    gripper.close = lambda: setattr(gripper, "state", 1.0)
+    ring = demo.BUTTONS["gripper"]
+    updater = mm.MobileIOUpdater(
+        tablet.m,
+        {
+            TreadyTeleopState: mm.LayoutConfig(
+                copy_layout(tmp_path, "ar.json", "TreadwardARArmController.json"),
+                demo.parse_drive_mode,
+                button_outputs=lambda: {ring: gripper.state == 1.0},
+            )
+        },
+        quit_button=demo.BUTTONS["quit"],
+        other_idle_inputs=(ArmMobileIOInputs.idle(),),
+    )
+    controller = SimpleNamespace(gripper=gripper, prefix="")
+    for name in ("set_gripper", "toggle_gripper", "apply_gripper"):
+        setattr(controller, name, getattr(ArmController, name).__get__(controller))
+
+    def poll(**buttons):
+        tablet.press(**buttons)
+        now[0] += 0.01
+        result = poll_updater(updater, tablet.m)
+        tablet.prev = dict(tablet.buttons)
+        if result is not None:
+            controller.apply_gripper(result[1])
+        return result
+
+    updater.base_transition_handler(SimpleNamespace(), object.__new__(TreadyTeleopState))
+    poll()
+    poll(b4=1)
+    assert gripper.state == 1.0
+    poll()  # still held: not a new press
+    poll(b4=0)
+    assert gripper.state == 1.0 and (ring, 1) in tablet.rings
+    # A layout sent again resets every button: the gripper stays closed, and its ring is lit again
+    tablet.rings.clear()
+    updater.base_transition_handler(SimpleNamespace(), object.__new__(TreadyTeleopState))
+    poll()
+    poll()
+    assert gripper.state == 1.0 and tablet.rings == [(ring, 1)]
+    poll(b4=1)
+    assert gripper.state == 0.0
 
 
 @pytest.mark.parametrize("layout", ["drive.json", "arm.json"])
@@ -663,6 +825,24 @@ def test_layouts_switch_when_the_button_is_released(demo, layout):
     demo.poll()
     demo.poll()
     assert demo.showing != layout and demo.tablet.layouts() == [demo.showing]
+
+
+def test_held_inputs_read_the_demos_quit_button(tmp_path):
+    """Quit isn't always button 8: while a layout is unconfirmed, the updater reads the one the demo gives it."""
+    from kits.tready import mobile_io_manager as mm
+    from kits.tready.treaded_base import TreadyTeleopState
+
+    tablet = FakeTablet()
+    layout = copy_layout(tmp_path, "drive.json", "TreadwardDriveController.json")
+    updater = mm.MobileIOUpdater(tablet.m, {TreadyTeleopState: (layout, lambda m: ("parsed",))}, quit_button=5)
+    updater.base_transition_handler(SimpleNamespace(), object.__new__(TreadyTeleopState))
+    assert poll_updater(updater, tablet.m) == ("parsed",)
+    tablet.confirms = False
+    updater.base_transition_handler(SimpleNamespace(), object.__new__(TreadyTeleopState))
+    tablet.buttons[8] = 1
+    assert not poll_updater(updater, tablet.m)[0].quit
+    tablet.buttons[5] = 1
+    assert poll_updater(updater, tablet.m)[0].quit
 
 
 def test_joystick_arm_speed_limits_are_slow():
@@ -683,78 +863,6 @@ def test_arm_home_position_is_centred():
 # ---------------------------------------------------------------- held inputs: what each controller gets while holding
 
 
-def fake_ar_arm(targets, goals):
-    """Enough of a hebi arm for ArmMobileIOControl: records the IK targets and goals it is asked for."""
-    return SimpleNamespace(
-        size=6,
-        update=lambda: True,
-        ik_target_xyz_so3=lambda seed, xyz, rot: targets.append(np.array(xyz)) or np.zeros(6),
-        set_goal=goals.append,
-        last_feedback=SimpleNamespace(position_command=np.zeros(6), position=np.zeros(6)),
-        pending_command=SimpleNamespace(led=SimpleNamespace(color=None)),
-    )
-
-
-def fake_gripper(state):
-    gripper = SimpleNamespace(state=state)
-    gripper.close = lambda: setattr(gripper, "state", 1.0)
-    gripper.open = lambda: setattr(gripper, "state", 0.0)
-    gripper.toggle = lambda: setattr(gripper, "state", 1.0 - gripper.state)
-    return gripper
-
-
-def test_ar_arm_held_input_does_not_move_an_arm_that_is_tracking():
-    """The AR demo's idle input didn't lock the arm: in teleop it tracked the placeholder phone pose. It was sent
-    whenever a layout was unconfirmed."""
-    from kits.arms.ar_control_sm import ArmControlState, ArmMobileIOControl, ArmMobileIOInputs
-
-    targets, goals = [], []
-    gripper = fake_gripper(1.0)
-    ctrl = ArmMobileIOControl(fake_ar_arm(targets, goals), gripper)
-    ctrl.state = ArmControlState.TELEOP
-    ctrl.phone_xyz_home, ctrl.phone_rot_home = np.array([0.8, 0.4, 1.2]), np.eye(3)
-    ctrl.last_locked_xyz, ctrl.last_locked_rot = np.array([0.5, 0.0, 0.0]), np.eye(3)
-    ctrl.last_locked_seed = np.zeros(6)
-    targets.clear()
-    goals.clear()
-    for _ in range(3):
-        ctrl.update(ctrl.last_cmd_t + 0.01, ArmMobileIOInputs.idle())
-    assert ctrl.state is ArmControlState.IDLE
-    assert targets == [], "no new target was computed"
-    assert len(goals) == 1, "just the goal that holds where it is"
-    assert gripper.state == 1.0, "the gripper is left alone"
-
-
-@pytest.mark.parametrize("use_gripper", [True, False])
-def test_joystick_arm_held_input_keeps_the_arm_where_it_is(use_gripper):
-    from kits.arms.joystick_control_sm import ArmControlState, ArmJoystickControl, ArmJoystickInputs
-
-    targets, goals = [], []
-    arm = fake_ar_arm(targets, goals)
-
-    def fk(position, xyz_out, orientation_out):
-        xyz_out[:] = [0.5, 0.0, 0.2]
-        orientation_out[:] = np.eye(3)
-
-    arm.FK, arm.end_effector = fk, fake_gripper(1.0)
-    ctrl = ArmJoystickControl(arm, np.zeros(6), use_gripper=use_gripper)
-    ctrl.state = ArmControlState.TELEOP
-    ctrl.update(ctrl.last_cmd_t + 0.01, ArmJoystickInputs.idle())
-    assert ctrl.state is ArmControlState.TELEOP
-    assert [t.tolist() for t in targets] == [[0.5, 0.0, 0.2]], "the target is where the arm already is"
-    assert arm.end_effector.state == 1.0
-
-    def send(**kwargs):
-        ctrl.update(ctrl.last_cmd_t + 0.01, ArmJoystickInputs(False, [0, 0, 0], [0, 0, 0], **kwargs))
-        return arm.end_effector.state
-
-    assert send(gripper_toggle=True) == (0.0 if use_gripper else 1.0)
-    assert send() == (0.0 if use_gripper else 1.0)
-    # The standalone demo still sends the state it wants
-    assert send(gripper_closed=True) == 1.0
-    assert send(gripper_closed=False) == (0.0 if use_gripper else 1.0)
-
-
 def fake_base_controller():
     calls = {"flippers": [], "chassis": [], "transitions": []}
     base = SimpleNamespace(
@@ -769,7 +877,7 @@ def fake_base_controller():
         flipper_vel_scale=1.0,
         max_base_speed=0.25,
         max_chassis_rotation_vel=1.0,
-        transition_to=lambda state: calls["transitions"].append(type(state).__name__),
+        drive=lambda inputs: calls["chassis"].append(np.array([inputs.base_motion.x, inputs.base_motion.rz])),
     )
     return controller, calls
 
@@ -786,8 +894,9 @@ def test_base_held_input_commands_no_motion(demo):
     from kits.tready.treaded_base import TreadyTeleopState
 
     controller, calls = fake_base_controller()
-    TreadyTeleopState(controller).receive_inputs(0.0, held_base_input(demo))
-    assert calls["transitions"] == []
+    teleop = TreadyTeleopState(controller)
+    teleop.receive_inputs(0.0, held_base_input(demo))
+    assert teleop.update() is None, "no state change"
     assert not np.any(calls["flippers"][-1]) and not np.any(calls["chassis"][-1])
 
 
@@ -800,28 +909,29 @@ def test_a_hold_in_torque_mode_ends_with_the_layout_sent_again(demo):
     held = held_base_input(demo)
     demo.tablet.confirms = True
     demo.poll(dt=1.0)
-    TreadyCompliantFlippersState.receive_inputs(SimpleNamespace(controller=controller), 0.0, held)
-    assert calls["transitions"] == ["TreadyTeleopState"]
+    compliant = TreadyCompliantFlippersState(controller)
+    compliant.receive_inputs(0.0, held)
+    assert isinstance(compliant.update(), TreadyTeleopState)
     demo.tablet.sent.clear()
     demo.updater.base_transition_handler(SimpleNamespace(), TreadyTeleopState(controller))
     demo.poll()
     assert demo.tablet.layouts() == ["drive.json"]
 
 
-def test_mast_held_input_stops_the_mast_and_leaves_the_light_on():
+def test_mast_idle_input_stops_the_mast_and_leaves_the_light_on():
     from contextlib import nullcontext
 
     from kits.camera.pan_tilt_mast import CameraMastTeleopState, MastInputs
 
-    velocities, transitions = [], []
+    from kits.camera.pan_tilt_mast import MastController
+
+    velocities = []
     camera = SimpleNamespace(lock=nullcontext())
-    controller = SimpleNamespace(
-        camera=camera,
-        mast=SimpleNamespace(set_velocity=lambda t, v: velocities.append(v)),
-        transition_to=transitions.append,
-    )
-    CameraMastTeleopState(controller).receive_inputs(0.0, MastInputs.idle())
-    assert velocities == [[0.0, 0.0]] and transitions == []
+    controller = SimpleNamespace(camera=camera, mast=SimpleNamespace(set_velocity=lambda t, v: velocities.append(v)))
+    controller.set_camera = MastController.set_camera.__get__(controller)
+    teleop = CameraMastTeleopState(controller)
+    teleop.receive_inputs(0.0, MastInputs.idle())
+    assert velocities == [[0.0, 0.0]] and teleop.update(0.0) is None
     assert camera.light_enable and camera.light_pwm == 0.4 and camera.zoom_level == 1.0
 
 

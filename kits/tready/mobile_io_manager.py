@@ -2,46 +2,52 @@ from __future__ import annotations
 
 import copy
 import json
-from enum import Enum, auto
 import threading
 from dataclasses import dataclass
+from enum import Enum, auto
 from pathlib import Path
 from time import monotonic, time
+from typing import TYPE_CHECKING
+
+import numpy as np
 
 from kits.tready.treaded_base import (
     TreadyAligningState,
     TreadyCompliantFlippersState,
-    TreadyEStopState,
-    TreadyExitState,
+    TreadyDeployedState,
+    TreadyDeployingState,
     TreadyFlatteningState,
     TreadyHomingState,
     TreadyRearingState,
     TreadyStartupState,
+    TreadyStowingState,
     TreadyTeleopState,
 )
-
-from .treaded_base_core import (
+from kits.tready.treaded_base_core import (
     ChassisVelocity,
-    ControllerState,
+    TreadyEStopState,
+    TreadyExitState,
     TreadyInputs,
 )
 from kits.tready.tready_utils import set_mobile_io_instructions
 
-import numpy as np
-
-from typing import TYPE_CHECKING
-
 if TYPE_CHECKING:
-    from typing import Callable, Mapping
+    from collections.abc import Callable, Mapping
+    from typing import Any, TypeAlias
+
     from hebi._internal.mobile_io import MobileIO
-    from .treaded_base import TreadedBaseController
+
+    from kits.common.state_machine import ControllerState
+
+    from .treaded_base_core import TreadedBaseController
+
+    # Parses one Mobile IO sample into one input per controller (None = no input this tick).
+    MobileIOParser: TypeAlias = Callable[[MobileIO], tuple[Any, ...]]
 
 
 class MobileIOModes(Enum):
-    STARTUP = auto()
-    DRIVE = auto()
-    DEPLOYING = auto()
-    DEPLOYED = auto()
+    """Layouts that only a ``LayoutConfig.switch`` changes to, not a controller state."""
+
     ARM = auto()
 
 
@@ -56,7 +62,7 @@ class LayoutConfig:
     """
 
     layout_path: str | Path | None  # None keeps the current UI and only switches the parser
-    parser: Callable[[MobileIO], tuple]
+    parser: MobileIOParser
     switch: Callable[[MobileIO], object] | None = None
     button_outputs: Callable[[], Mapping[int, bool]] | None = None  # which button rings should be lit
 
@@ -87,18 +93,29 @@ def compose_layout(layout: list[dict], text: str, color: str) -> list[dict]:
 
 
 class MobileIOUpdater:
-    """Owns the Mobile IO: layouts, status text, LED, and input parsing.
+    """Owns the Mobile IO for a demo: layouts, status text, LED, and input parsing.
 
-    The handlers run on the base's control thread and only record what should be shown. ``flush()`` is the only place
-    that sends layouts, status text and the LED, and runs on the main thread (from ``parse_mobile_io_feedback``).
+    Thread model:
+
+    * The ``*_handler`` / ``update_*`` methods are registered on a controller
+      (see ``attach``) and run on that controller's control thread. They only
+      record what should change and never talk to the Mobile IO.
+    * ``poll()`` runs on the main thread. It sends any pending layout, labels
+      and text, then reads the Mobile IO and runs the parser for the active
+      layout.
 
     :param demo_config: Maps a state class (shown when entering that state) or a ``MobileIOModes`` member (shown when a
-        layout config's ``switch`` returns it) to a ``LayoutConfig``, or to its ``(layout, parser)``.
+        layout config's ``switch`` returns it) to a ``LayoutConfig``, or to its ``(layout, parser)``. A layout of ``None``
+        keeps the current UI and only switches the parser.
     :param quit_button: The button that quits, on every layout of the demo. It is read while the parser mustn't run.
+    :param other_idle_inputs: One entry for each controller after the base: inputs that cause no motion or other change,
+        sent while the parser mustn't run.
     :param alternates: Other layouts that may stay up when a state is entered, so that e.g. resuming after a dropout
         doesn't swap the controls under the operator's fingers.
     """
 
+    CHARGE_NOW_VOLTAGE = 31.0  # [V]
+    LOW_BATTERY_VOLTAGE = 32.0  # [V]
     LAYOUT_RETRY_S = 0.5
     DROPOUT_S = 0.9  # just under the controllers' 1 s input timeout
     CENTER_MSG_DELAY_S = 0.5
@@ -112,7 +129,6 @@ class MobileIOUpdater:
         other_idle_inputs: tuple = (),
         alternates: Mapping[type[ControllerState], tuple] | None = None,
     ):
-
         self.m = mobile_io
         self.quit_button = quit_button
         self.layout_configs = {key: val if isinstance(val, LayoutConfig) else LayoutConfig(*val) for key, val in demo_config.items()}
@@ -123,18 +139,18 @@ class MobileIOUpdater:
             if layout_config.layout_path is not None
         }
         self.alternates = dict(alternates or {})
-        # While holding, one entry for each controller after the base: inputs that cause no motion or other change
         self.other_idle_inputs = tuple(other_idle_inputs)
 
-        # Shared with the control thread
+        # Shared between the control thread (handlers) and the main thread (poll).
         self._lock = threading.Lock()
         self._pending_state: type[ControllerState] | None = None
         self._pending_axis_labels: dict[int, str] = {}
         self.base_msg = ""
+        self.payload_msg = ""  # set by payload handlers (e.g. the sampler demo); guard with lock
         self.color = "transparent"
-        self.voltage = 0
+        self.voltage = 0.0
         self.voltage_update_time = 0.0
-        self._last_torque_labels = None  # control thread only
+        self._last_torque_labels: list[str] | None = None  # control thread only
 
         # Main thread only
         self.active_key = None  # the layout the tablet last confirmed
@@ -145,7 +161,119 @@ class MobileIOUpdater:
         self._sent_status: tuple[str, str] | None = None  # (text, LED color)
         self._sent_outputs: dict[int, bool] = {}
 
-    # ------------------------------------------------------------------ main thread
+    def attach(self, base_control: TreadedBaseController):
+        """Register this updater's handlers on the base controller. Call before ``start()``."""
+        base_control.add_transition_handler(self.base_transition_handler)
+        base_control.add_update_handler(self.update_voltage_reading)
+        base_control.add_update_handler(self.update_torque_mode)
+        base_control.add_update_handler(self.update_startup_msg_base)
+
+    # ------------------------------------------------------------------
+    # Control thread: record changes only
+    # ------------------------------------------------------------------
+
+    def layout_transition_handler(self, controller, new_state: ControllerState):
+        """Switch layout/parser if ``new_state`` has one. Register on any controller (e.g. a payload)."""
+        with self._lock:
+            # Layouts can also be keyed by a MobileIOModes member, which only a layout config's switch changes to
+            for key in self.layout_configs:
+                if isinstance(key, type) and isinstance(new_state, key):
+                    self._pending_state = key
+                    self._pending_axis_labels.clear()  # they were for the previous layout
+                    break
+
+    def set_payload_status(self, msg: str, color: str | None = None):
+        """Set the "Payload:" status line (and optionally the LED color). Safe from any thread."""
+        with self._lock:
+            self.payload_msg = msg
+            if color is not None:
+                self.color = color
+
+    def base_transition_handler(self, controller: TreadedBaseController, new_state: ControllerState):
+        self.layout_transition_handler(controller, new_state)
+        with self._lock:
+            match new_state:
+                case TreadyDeployingState():
+                    self.base_msg = "Robot Deploying\nPlease wait..."
+                    self.color = "blue"
+
+                case TreadyDeployedState() | TreadyStowingState():
+                    self.base_msg = ""
+
+                case TreadyHomingState():
+                    self.base_msg = "Robot Homing Sequence\nPlease wait..."
+                    self.color = "blue"
+
+                case TreadyAligningState():
+                    self.base_msg = "Robot Flippers Centering\nPlease wait..."
+                    self.color = "blue"
+
+                case TreadyFlatteningState():
+                    self.base_msg = "Robot Flippers Flattening\nPlease wait..."
+                    self.color = "blue"
+
+                case TreadyRearingState():
+                    self.base_msg = "Robot Rearing Up\nPlease wait..."
+                    self.color = "blue"
+
+                case TreadyStartupState() as startup:
+                    self.base_msg = self._startup_msg(startup)
+                    if startup.unlocked_flippers:
+                        self.color = "yellow"
+
+                case TreadyTeleopState():
+                    self.base_msg = "Robot Ready to Control"
+                    self.color = "green"
+
+                case TreadyEStopState():
+                    self.base_msg = "Emergency Stop Activated"
+                    self.color = "red"
+
+                case TreadyExitState():
+                    self.base_msg = "Demo Stopped"
+                    self.color = "red"
+
+                case _:
+                    self.base_msg = ""
+
+    def update_torque_mode(self, controller: TreadedBaseController, state: ControllerState):
+        """Queue the torque-mode slider labels while in compliant flipper mode.
+
+        Compares against the labels last queued instead of using
+        ``state.torque_labels_changed``: that flag is set per input on the main
+        thread, so two inputs between control ticks would hide a change.
+        """
+        if not isinstance(state, TreadyCompliantFlippersState):
+            self._last_torque_labels = None
+            return
+        labels = list(state.torque_labels)
+        if labels != self._last_torque_labels:
+            self._last_torque_labels = labels
+            with self._lock:
+                for i, label in enumerate(labels):
+                    self._pending_axis_labels[i + 3] = label
+
+    def update_startup_msg_base(self, controller: TreadedBaseController, state: ControllerState):
+        if isinstance(state, TreadyStartupState):
+            msg = self._startup_msg(state)
+            with self._lock:
+                self.base_msg = msg
+
+    def update_voltage_reading(self, controller: TreadedBaseController, state: ControllerState):
+        t_now = time()
+        if t_now > self.voltage_update_time:
+            self.voltage_update_time = t_now + 10.0  # update every 10 seconds
+            voltage = float(np.mean(controller.base.last_feedback.voltage))
+            with self._lock:
+                self.voltage = voltage
+
+    @staticmethod
+    def _startup_msg(state: TreadyStartupState) -> str:
+        return "     ".join(f"- Flipper {i + 1} is wound \n" for i in state.unlocked_flippers)
+
+    # ------------------------------------------------------------------
+    # Main thread: talk to the Mobile IO
+    # ------------------------------------------------------------------
 
     def _flush_layout(self):
         with self._lock:
@@ -178,9 +306,17 @@ class MobileIOUpdater:
 
     def _status(self) -> tuple[str, str]:
         with self._lock:
-            msg = f"Battery: {self.voltage:.2f}V"
+            # voltage is 0 until the first reading, which isn't a low battery
+            if 0 < self.voltage < self.CHARGE_NOW_VOLTAGE:
+                msg = f"CHARGE NOW! {self.voltage:.2f}V"
+            elif 0 < self.voltage < self.LOW_BATTERY_VOLTAGE:
+                msg = f"Low Battery: {self.voltage:.2f}V"
+            else:
+                msg = f"Battery: {self.voltage:.2f}V"
             if self.base_msg != "":
                 msg += f"\nBase: {self.base_msg}"
+            if self.payload_msg != "":
+                msg += f"\nPayload: {self.payload_msg}"
             color = self.color
         if self.active_key is not None and self._held_since is not None and monotonic() - self._held_since > self.CENTER_MSG_DELAY_S:
             msg += "\nCenter the sticks, release the buttons and turn Torque off to continue"
@@ -218,9 +354,15 @@ class MobileIOUpdater:
             self.m.set_led_color(color, blocking=False)
         self._sent_status = status
 
-    def parse_mobile_io_feedback(self, m: MobileIO, timeout_ms=0.0):
-        """Send pending UI changes, then parse one sample. ``None`` means no sample arrived."""
+    def poll(self, timeout_ms: float = 100.0) -> tuple[Any, ...] | None:
+        """Send pending UI changes, then parse one Mobile IO sample.
+
+        Returns ``None`` if no new sample arrived within ``timeout_ms``, or if there is nothing to send yet. While a
+        layout is unconfirmed, or until its controls are released after it arrives or after a dropout, returns inputs
+        that cause no motion.
+        """
         self.flush()
+        m = self.m
 
         if not m.update(timeout_ms):
             if self._no_feedback_since is None:
@@ -252,88 +394,50 @@ class MobileIOUpdater:
         held = (base, *self.other_idle_inputs)
         return None if all(inputs is None for inputs in held) else held
 
-    # ------------------------------------------------------------------ control thread: record changes only
+    def parse_mobile_io_feedback(self, m: MobileIO | None = None, timeout_ms: float = 0.0):
+        """Deprecated: use ``poll()``."""
+        return self.poll(timeout_ms)
 
-    # Runs when base changes state
-    def base_transition_handler(self, controller: TreadedBaseController, new_state: ControllerState):
-        with self._lock:
-            # Layouts can also be keyed by a MobileIOModes member, which only a parser switches to
-            for key in self.layout_configs:
-                if isinstance(key, type) and isinstance(new_state, key):
-                    self._pending_state = key
-                    self._pending_axis_labels.clear()  # they were for the previous layout
-                    break
-            self._record_status(new_state)
 
-    def _record_status(self, new_state: ControllerState):
-        match new_state:
-            case TreadyHomingState():
-                self.base_msg = "Robot Homing Sequence\nPlease wait..."
-                self.color = "blue"
+# ----------------------------------------------------------------------
+# Parsers and shared parser pieces (main thread)
+# ----------------------------------------------------------------------
 
-            case TreadyAligningState():
-                self.base_msg = "Robot Flippers Centering\nPlease wait..."
-                self.color = "blue"
+TORQUE_MODE_SLIDER_VALUES = [0, -0.5, 1, 1]
+FLIPPER_SLIDERS = (3, 4, 5, 6)
 
-            case TreadyFlatteningState():
-                self.base_msg = "Robot Flippers Flattening\nPlease wait..."
-                self.color = "blue"
 
-            case TreadyRearingState():
-                self.base_msg = "Robot Rearing Up\nPlease wait..."
-                self.color = "blue"
+def handle_torque_toggle(m: MobileIO, torque_btn: int):
+    """Free the flipper sliders when torque mode turns on.
 
-            case TreadyStartupState() as startup:
-                if len(startup.unlocked_flippers) > 0:
-                    self.color = "yellow"
-                    self.base_msg = "     ".join(f"- Flipper {i + 1} is wound \n" for i in startup.unlocked_flippers)
-                else:
-                    self.base_msg = ""
+    Call on every sample, before any early return, so a toggle is never missed. Not acknowledged: waiting here would
+    stall the input loop, and a lost send leaves a slider in the wrong mode. Leaving torque mode needs nothing: the base
+    re-enters Teleop, which sends the layout again with its snaps and labels.
+    """
+    if m.get_button_diff(torque_btn) == 1:
+        for axis, value in zip(FLIPPER_SLIDERS, TORQUE_MODE_SLIDER_VALUES, strict=True):
+            m.set_snap(axis, np.nan, blocking=False)
+            m.set_axis_value(axis, value, blocking=False)
 
-            case TreadyTeleopState():
-                self.base_msg = "Robot Ready to Control"
-                self.color = "green"
 
-            case TreadyEStopState():
-                self.base_msg = "Emergency Stop Activated"
-                self.color = "red"
+def parse_flippers(m: MobileIO, height_up_btn: int, height_down_btn: int, sliders=FLIPPER_SLIDERS) -> list[float]:
+    """Flipper velocity commands: the height buttons move all four, otherwise one slider per flipper.
 
-            case TreadyExitState():
-                self.base_msg = "Demo Stopped"
-                self.color = "red"
+    ``sliders`` has one axis per flipper (FL, FR, BL, BR); repeat an axis to
+    drive two flippers from one slider.
+    """
+    height = m.get_button_state(height_up_btn) - m.get_button_state(height_down_btn)
+    if height != 0:
+        return [-height / 2] * 4
+    return [m.get_axis_state(axis) for axis in sliders]
 
-            case _:
-                self.base_msg = ""
 
-    # Updates axis labels for torque mode sliders
-    def update_torque_mode(self, controller: TreadedBaseController, state: ControllerState):
-
-        # Compare with the labels last sent: torque_labels_changed is set per input on the main thread,
-        # so two inputs between control ticks would hide a change
-        if isinstance(state, TreadyCompliantFlippersState):
-            labels = list(state.torque_labels)
-            if labels != self._last_torque_labels:
-                self._last_torque_labels = labels
-                with self._lock:
-                    for i, label in enumerate(labels):
-                        self._pending_axis_labels[i + 3] = label
-        else:
-            self._last_torque_labels = None
-
-    # Updates the base startup message
-    def update_startup_msg_base(self, controller: TreadedBaseController, state: ControllerState):
-        if isinstance(state, TreadyStartupState):
-            with self._lock:
-                self.base_msg = "     ".join(f"- Flipper {i + 1} is wound \n" for i in state.unlocked_flippers)
-
-    # Updates the voltage reading
-    def update_voltage_reading(self, controller: TreadedBaseController, state: ControllerState):
-        t_now = time()
-        if t_now > self.voltage_update_time:
-            self.voltage_update_time = t_now + 10.0  # update every 10 seconds
-            voltage = np.mean(controller.base.last_feedback.voltage)
-            with self._lock:
-                self.voltage = voltage
+def torque_inputs(m: MobileIO, torque_btn: int) -> dict[str, bool]:
+    """The ``torque_mode`` / ``torque_toggle`` fields of ``TreadyInputs``."""
+    return {
+        "torque_mode": bool(m.get_button_state(torque_btn)),
+        "torque_toggle": m.get_button_diff(torque_btn) != 0,
+    }
 
 
 def update_startup_mode(m: MobileIO):
@@ -353,7 +457,7 @@ def update_startup_mode(m: MobileIO):
 def update_drive_mode(m: MobileIO, rear_up_btn: int | None = 3, flatten_btn: int | None = 4):
     """Parse the standard drive layout.
 
-    Layouts that reuse buttons 3/4 for something else pass ``None`` for ``rear_up_btn``/``flatten_btn``.
+    Layouts that use buttons 3/4 for something else pass ``None`` for ``rear_up_btn``/``flatten_btn``.
     """
     mapping = {
         "reset_pose_btn": 1,
@@ -366,79 +470,29 @@ def update_drive_mode(m: MobileIO, rear_up_btn: int | None = 3, flatten_btn: int
         "quit_demo_btn": 8,
         "turn_joy": 1,
         "forward_joy": 2,
-        "front_left_slider": 3,
-        "front_right_slider": 4,
-        "back_left_slider": 5,
-        "back_right_slider": 6,
     }
 
-    def change_to_torque_mode(m: MobileIO):
-        # Not acknowledged: waiting here would stall the input loop. A lost send leaves a slider in the wrong mode.
-        axis_vals = [0, -0.5, 1, 1]
-        for i in range(3, 7):
-            m.set_snap(i, np.nan, blocking=False)
-            m.set_axis_value(i, axis_vals[i - 3], blocking=False)
+    handle_torque_toggle(m, mapping["torque_btn"])
+    torque = torque_inputs(m, mapping["torque_btn"])
 
-    # Leaving torque mode needs nothing: the base re-enters Teleop, which sends the layout again with its snaps and labels
-    if m.get_button_diff(mapping["torque_btn"]) == 1:
-        change_to_torque_mode(m)
     if m.get_button_state(mapping["quit_demo_btn"]):
         return (TreadyInputs(quit=True),)
     if m.get_button_state(mapping["reset_pose_btn"]):
-        return (
-            TreadyInputs(
-                home=True,
-                torque_mode=m.get_button_state(mapping["torque_btn"]),
-                torque_toggle=(m.get_button_diff(mapping["torque_btn"]) != 0.0),
-            ),
-        )
+        return (TreadyInputs(home=True, **torque),)
     if m.get_button_state(mapping["recenter_btn"]):
-        return (
-            TreadyInputs(
-                align_flippers=True,
-                torque_mode=m.get_button_state(mapping["torque_btn"]),
-                torque_toggle=(m.get_button_diff(mapping["torque_btn"]) != 0.0),
-            ),
-        )
+        return (TreadyInputs(align_flippers=True, **torque),)
     if mapping["rear_up_btn"] is not None and m.get_button_state(mapping["rear_up_btn"]):
-        return (
-            TreadyInputs(
-                rear_up=True,
-                torque_mode=m.get_button_state(mapping["torque_btn"]),
-                torque_toggle=(m.get_button_diff(mapping["torque_btn"]) != 0.0),
-            ),
-        )
+        return (TreadyInputs(rear_up=True, **torque),)
     if mapping["flatten_btn"] is not None and m.get_button_state(mapping["flatten_btn"]):
-        return (
-            TreadyInputs(
-                flatten_flippers=True,
-                torque_mode=m.get_button_state(mapping["torque_btn"]),
-                torque_toggle=(m.get_button_diff(mapping["torque_btn"]) != 0.0),
-            ),
-        )
-
-    chassis_velocity = ChassisVelocity(
-        m.get_axis_state(mapping["forward_joy"]),
-        m.get_axis_state(mapping["turn_joy"]),
-    )
-    height_up = m.get_button_state(mapping["height_up_btn"])
-    height_down = m.get_button_state(mapping["height_down_btn"])
-    height = height_up - height_down
-    if height != 0:
-        flippers = [-height / 2] * 4
-    else:
-        flippers = [
-            m.get_axis_state(mapping["front_left_slider"]),
-            m.get_axis_state(mapping["front_right_slider"]),
-            m.get_axis_state(mapping["back_left_slider"]),
-            m.get_axis_state(mapping["back_right_slider"]),
-        ]
+        return (TreadyInputs(flatten_flippers=True, **torque),)
 
     return (
         TreadyInputs(
-            base_motion=chassis_velocity,
-            flippers=flippers,
-            torque_mode=m.get_button_state(mapping["torque_btn"]),
-            torque_toggle=(m.get_button_diff(mapping["torque_btn"]) != 0.0),
+            base_motion=ChassisVelocity(
+                m.get_axis_state(mapping["forward_joy"]),
+                m.get_axis_state(mapping["turn_joy"]),
+            ),
+            flippers=parse_flippers(m, mapping["height_up_btn"], mapping["height_down_btn"]),
+            **torque,
         ),
     )
