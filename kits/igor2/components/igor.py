@@ -739,7 +739,7 @@ class Igor(object):
 
             group = create_group(self._config)
             if self._config.enable_logging:
-                group.start_log("logs")
+                group.start_log("logs", mkdirs=True)
 
             self._group = group
             self._group_command = hebi.GroupCommand(group.size)
