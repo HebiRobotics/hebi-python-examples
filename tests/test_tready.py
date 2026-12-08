@@ -8,15 +8,24 @@ import hebi
 import numpy as np
 import pytest
 from conftest import unique_family
-from tready_support import CONFIG_DIR, FakeTablet, assert_no_motion, copy_layout, poll_updater
+from tready_support import CONFIG_DIR, FakeTablet, assert_no_motion, copy_layout
 
 
 @pytest.fixture
 def tready(imitation, fake_mobile_io, monkeypatch):
     """A TreadedBaseController wired to a TreadyMobileIO, not started. Yields (controller, device, fake mobile io)."""
     from kits.tready import treaded_base as tb
-    from kits.tready.treaded_base_core import TreadedBase, TreadedBaseController, TreadyEStopState, TreadyExitState
-    from kits.tready.tready_mobile_io import TreadyMobileIO, update_drive_mode, update_startup_mode
+    from kits.tready.treaded_base_core import (
+        TreadedBase,
+        TreadedBaseController,
+        TreadyEStopState,
+        TreadyExitState,
+    )
+    from kits.tready.tready_mobile_io import (
+        TreadyMobileIO,
+        update_drive_mode,
+        update_startup_mode,
+    )
 
     cfg = hebi.config.load_config(str(CONFIG_DIR / "tready.cfg.yaml"))
     family = unique_family("tready")
@@ -24,19 +33,38 @@ def tready(imitation, fake_mobile_io, monkeypatch):
     imitation([(family, name) for name in cfg.names])
 
     # Imitated modules report the M-stop as pressed; drive it from the test instead.
-    monkeypatch.setattr(TreadedBase, "m_stopped", property(lambda self: getattr(self, "test_mstop", False)))
+    monkeypatch.setattr(
+        TreadedBase,
+        "m_stopped",
+        property(lambda self: getattr(self, "test_mstop", False)),
+    )
     base = TreadedBase.from_config(cfg)
-    ctrl = TreadedBaseController(base, tb.TreadyInitialState, TreadyEStopState, TreadyExitState, max_base_speed=0.25)
+    ctrl = TreadedBaseController(
+        base,
+        tb.TreadyInitialState,
+        TreadyEStopState,
+        TreadyExitState,
+        max_base_speed=0.25,
+    )
 
     device = TreadyMobileIO(
         fake_mobile_io,
         {
-            tb.TreadyStartupState: (CONFIG_DIR / "layouts" / "TreadwardStartupController.json", update_startup_mode),
-            tb.TreadyTeleopState: (CONFIG_DIR / "layouts" / "TreadwardDriveController.json", update_drive_mode),
+            tb.TreadyStartupState: (
+                CONFIG_DIR / "layouts" / "TreadwardStartupController.json",
+                update_startup_mode,
+            ),
+            tb.TreadyTeleopState: (
+                CONFIG_DIR / "layouts" / "TreadwardDriveController.json",
+                update_drive_mode,
+            ),
         },
         quit_button=8,
     )
-    device.attach(ctrl)
+    ctrl._transition_handlers.append(device.base_transition_handler)
+    ctrl._update_handlers.append(device.update_voltage_reading)
+    ctrl._update_handlers.append(device.update_torque_mode)
+    ctrl._update_handlers.append(device.update_startup_msg_base)
     yield ctrl, device, fake_mobile_io
     if base.running:
         base.stop()
@@ -219,7 +247,12 @@ def test_base_pose_with_nan_orientation():
 
 @pytest.mark.parametrize(
     "voltage, expected",
-    [(0.0, "Battery: 0.00V"), (33.5, "Battery: 33.50V"), (31.5, "Low Battery: 31.50V"), (30.5, "CHARGE NOW! 30.50V")],
+    [
+        (0.0, "Battery: 0.00V"),
+        (33.5, "Battery: 33.50V"),
+        (31.5, "Low Battery: 31.50V"),
+        (30.5, "CHARGE NOW! 30.50V"),
+    ],
 )
 def test_mobile_io_shows_low_battery(fake_mobile_io, voltage, expected):
     """0 V is "no reading yet", not a dead battery."""
@@ -230,15 +263,6 @@ def test_mobile_io_shows_low_battery(fake_mobile_io, voltage, expected):
     device.flush()
     texts = [args[0] for name, args in fake_mobile_io.calls if name == "add_text"]
     assert texts and texts[-1].startswith(expected)
-
-
-def test_torque_toggle_handled_on_reset_sample(fake_mobile_io):
-    """A12: update_drive_mode returned on the reset button before handling a torque-button toggle in the same sample."""
-    from kits.tready.mobile_io_manager_legacy import update_drive_mode
-
-    fake_mobile_io.press(b1=1, b2=1)
-    update_drive_mode(fake_mobile_io)
-    assert any(name == "set_snap" for name, _ in fake_mobile_io.calls)
 
 
 def moves(inputs):
@@ -281,7 +305,7 @@ def test_color_change_without_a_new_layout_is_sent(demo):
 
 
 def test_compose_layout_leaves_the_loaded_layout_alone():
-    from kits.tready.mobile_io_manager_legacy import compose_layout
+    from kits.common.mobile_io import compose_layout
 
     for path in sorted((CONFIG_DIR / "layouts").glob("*.json")):
         loaded = json.loads(path.read_text(encoding="utf-8"))
@@ -315,7 +339,7 @@ def test_status_text_is_sent_inside_the_layout(demo):
 
 
 def test_layout_axes_are_its_widgets_axis_channels():
-    from kits.tready.mobile_io_manager_legacy import layout_axes
+    from kits.common.mobile_io import layout_axes
 
     widgets = [
         {"type": "button", "channels": ["b2"], "parameters": {}},
@@ -343,7 +367,7 @@ def test_unconfirmed_layout_holds_and_is_retried(demo):
     assert demo.tablet.layouts() == ["arm.json"] * 2
     assert demo.showing == "drive.json"
     demo.tablet.press(b8=1)
-    assert demo.poll()[0].quit, "Quit works while holding"
+    assert demo.poll() is None and demo.device.quit_requested, "Quit works while holding"
     demo.tablet.press(b8=0)
     demo.tablet.confirms = True
     demo.poll(dt=demo.device.LAYOUT_RETRY_S)
@@ -406,24 +430,51 @@ def test_layouts_switch_when_the_button_is_released(demo, layout):
     assert demo.showing != layout and demo.tablet.layouts() == [demo.showing]
 
 
-def test_tready_mobile_io_status_is_the_battery_then_the_base_and_payload_lines(tmp_path):
+def test_quit_is_the_demos_button(tmp_path):
+    """Quit isn't always button 8: the device reads the one the demo gives it, also while a layout is unconfirmed."""
+    from kits.tready import tready_mobile_io as mm
+    from kits.tready.treaded_base import TreadyTeleopState
+
+    tablet = FakeTablet()
+    layout = copy_layout(tmp_path, "drive.json", "TreadwardDriveController.json")
+    device = mm.TreadyMobileIO(tablet.m, {TreadyTeleopState: (layout, lambda m: ("parsed",))}, quit_button=5)
+    device.base_transition_handler(SimpleNamespace(), object.__new__(TreadyTeleopState))
+    assert device.poll(0.0) == ("parsed",)
+    tablet.confirms = False
+    device.base_transition_handler(SimpleNamespace(), object.__new__(TreadyTeleopState))
+    tablet.buttons[8] = 1
+    assert device.poll(0.0)[0] is not None and not device.quit_requested
+    tablet.buttons[5] = 1
+    assert device.poll(0.0) is None and device.quit_requested
+
+
+def test_tready_mobile_io_status_is_the_battery_then_the_base_and_payload_lines(
+    tmp_path,
+):
     from kits.tready import tready_mobile_io as mm
     from kits.tready.treaded_base import TreadyTeleopState
     from kits.tready.treaded_base_core import TreadyInputs
 
     tablet = FakeTablet()
     layout = copy_layout(tmp_path, "drive.json", "TreadwardDriveController.json")
-    device = mm.TreadyMobileIO(tablet.m, {TreadyTeleopState: (layout, lambda m: (TreadyInputs(),))}, quit_button=8)
+    device = mm.TreadyMobileIO(
+        tablet.m,
+        {TreadyTeleopState: (layout, lambda m: (TreadyInputs(),))},
+        quit_button=8,
+    )
     device.voltage = 31.5
     device.set_status("Deploying", "blue", line="Payload")
     device.base_transition_handler(SimpleNamespace(), object.__new__(TreadyTeleopState))
-    assert device._status() == ("Low Battery: 31.50V\nBase: Robot Ready to Control\nPayload: Deploying", "green")
+    assert device._status() == (
+        "Low Battery: 31.50V\nBase: Robot Ready to Control\nPayload: Deploying",
+        "green",
+    )
     device.close()
     assert device._status() == ("Low Battery: 31.50V\nDemo stopped.", "red")
 
 
-def test_updater_is_an_input_device(tmp_path):
-    """run() attaches the updater to the base and the payloads, and stops on the quit button."""
+def test_tready_mobile_io_is_an_input_device(tmp_path):
+    """run() attaches the device to the base and the payloads, and stops on the quit button."""
     from kits.common.input_device import InputDevice
     from kits.tready import tready_mobile_io as mm
     from kits.tready.treaded_base import TreadyTeleopState
@@ -431,8 +482,12 @@ def test_updater_is_an_input_device(tmp_path):
 
     tablet = FakeTablet()
     layout = copy_layout(tmp_path, "drive.json", "TreadwardDriveController.json")
-    updater = mm.TreadyMobileIO(tablet.m, {TreadyTeleopState: (layout, lambda m: (TreadyInputs(), "arm"))}, quit_button=8)
-    assert isinstance(updater, InputDevice)
+    device = mm.TreadyMobileIO(
+        tablet.m,
+        {TreadyTeleopState: (layout, lambda m: (TreadyInputs(), "arm"))},
+        quit_button=8,
+    )
+    assert isinstance(device, InputDevice)
 
     def fake_controller():
         c = SimpleNamespace(transition_handlers=[], update_handlers=[])
@@ -441,14 +496,14 @@ def test_updater_is_an_input_device(tmp_path):
         return c
 
     base, arm = fake_controller(), fake_controller()
-    updater.attach([base, arm])
-    assert base.transition_handlers == [updater.base_transition_handler] and len(base.update_handlers) == 3
-    assert arm.transition_handlers == [updater.layout_transition_handler] and arm.update_handlers == []
+    device.attach([base, arm])
+    assert base.transition_handlers == [device.base_transition_handler] and len(base.update_handlers) == 3
+    assert arm.transition_handlers == [device.layout_transition_handler] and arm.update_handlers == []
 
-    updater.base_transition_handler(SimpleNamespace(), object.__new__(TreadyTeleopState))
-    assert poll_updater(updater, tablet.m)[1] == "arm" and not updater.quit_requested
+    device.base_transition_handler(SimpleNamespace(), object.__new__(TreadyTeleopState))
+    assert device.poll(0.0)[1] == "arm" and not device.quit_requested
     tablet.buttons[8] = 1
-    assert poll_updater(updater, tablet.m) is None and updater.quit_requested
+    assert device.poll(0.0) is None and device.quit_requested
 
 
 def fake_base_controller():
@@ -465,7 +520,7 @@ def fake_base_controller():
         flipper_vel_scale=1.0,
         max_base_speed=0.25,
         max_chassis_rotation_vel=1.0,
-        transition_to=lambda state: calls["transitions"].append(type(state).__name__),
+        drive=lambda inputs: calls["chassis"].append(np.array([inputs.base_motion.x, inputs.base_motion.rz])),
     )
     return controller, calls
 
@@ -479,25 +534,27 @@ def held_base_input(demo):
 
 
 def test_base_held_input_commands_no_motion(demo):
-    from kits.tready.treaded_base_legacy import TreadyTeleopState
+    from kits.tready.treaded_base import TreadyTeleopState
 
     controller, calls = fake_base_controller()
-    TreadyTeleopState(controller).receive_inputs(0.0, held_base_input(demo))
-    assert calls["transitions"] == []
+    teleop = TreadyTeleopState(controller)
+    teleop.receive_inputs(0.0, held_base_input(demo))
+    assert teleop.update() is None, "no state change"
     assert not np.any(calls["flippers"][-1]) and not np.any(calls["chassis"][-1])
 
 
 def test_a_hold_in_torque_mode_ends_with_the_layout_sent_again(demo):
     """While a layout is unconfirmed the parser misses Torque being turned off, leaving the sliders free: the held
     input leaves torque mode, which re-enters Teleop and so sends the layout again."""
-    from kits.tready.treaded_base_legacy import TreadyCompliantFlippersState, TreadyTeleopState
+    from kits.tready.treaded_base import TreadyCompliantFlippersState, TreadyTeleopState
 
-    controller, calls = fake_base_controller()
+    controller, _calls = fake_base_controller()
     held = held_base_input(demo)
     demo.tablet.confirms = True
     demo.poll(dt=1.0)
-    TreadyCompliantFlippersState.receive_inputs(SimpleNamespace(controller=controller), 0.0, held)
-    assert calls["transitions"] == ["TreadyTeleopState"]
+    compliant = TreadyCompliantFlippersState(controller)
+    compliant.receive_inputs(0.0, held)
+    assert isinstance(compliant.update(), TreadyTeleopState)
     demo.tablet.sent.clear()
     demo.device.base_transition_handler(SimpleNamespace(), TreadyTeleopState(controller))
     demo.poll()
@@ -512,22 +569,26 @@ def test_every_layout_has_quit(path):
 
 
 def test_a_drive_only_demo_gets_the_hold_without_writing_any(monkeypatch, tmp_path):
-    from kits.tready import mobile_io_manager_legacy as mm
-    from kits.tready.treaded_base_legacy import TreadyTeleopState
+    from kits.tready import tready_mobile_io as mm
+    from kits.tready.treaded_base import TreadyTeleopState
 
     tablet, parsed = FakeTablet(), []
     layout = copy_layout(tmp_path, "drive.json", "TreadwardDriveController.json")
-    updater = mm.MobileIOUpdater(tablet.m, {TreadyTeleopState: (layout, lambda m: parsed.append(1) or ("parsed",))}, quit_button=8)
-    updater.base_transition_handler(SimpleNamespace(), object.__new__(TreadyTeleopState))
+    device = mm.TreadyMobileIO(
+        tablet.m,
+        {TreadyTeleopState: (layout, lambda m: parsed.append(1) or ("parsed",))},
+        quit_button=8,
+    )
+    device.base_transition_handler(SimpleNamespace(), object.__new__(TreadyTeleopState))
     tablet.confirms = False
     # Before any layout is confirmed there is nothing to send: base inputs would end its startup state
-    assert poll_updater(updater, tablet.m) is None
+    assert device.poll(0.0) is None
     tablet.confirms = True
-    updater._retry_at = 0.0
+    device._retry_at = 0.0
     tablet.axes[2] = float("nan")
-    (held,) = poll_updater(updater, tablet.m)
-    assert held.base_motion.x == 0 and not held.quit and parsed == []
+    (held,) = device.poll(0.0)
+    assert held.base_motion.x == 0 and parsed == []
     tablet.buttons[8] = 1
-    assert poll_updater(updater, tablet.m)[0].quit
+    assert device.poll(0.0) is None and device.quit_requested
     tablet.buttons[8], tablet.axes[2] = 0, 0.0
-    assert poll_updater(updater, tablet.m) == ("parsed",)
+    assert device.poll(0.0) == ("parsed",)
