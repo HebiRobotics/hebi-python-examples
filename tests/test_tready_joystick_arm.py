@@ -1,10 +1,11 @@
 """Tready joystick arm demo (kits/tready/treaded_base_arm_joystick_control.py): its Mobile IO layouts and arm."""
 
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from tready_support import CONFIG_DIR, ArmDemo, assert_no_motion, fake_ar_arm, fake_gripper
+from tready_support import CONFIG_DIR, ArmDemo, assert_no_motion, fake_gripper
 
 
 @pytest.fixture
@@ -146,6 +147,7 @@ def test_joystick_arm_without_gripper_sends_no_ring(demo):
         ("TreadwardJoystickArmControlsController.json", "b3"),
         ("TreadwardJoystickArmControlsGripperController.json", "b3"),
         ("TreadwardJoystickArmControlsGripperController.json", "b4"),
+        ("TreadwardARArmController.json", "b4"),
     ],
 )
 def test_switch_and_gripper_buttons_are_momentary(layout_name, channel):
@@ -167,6 +169,18 @@ def test_arm_home_position_is_centred():
 
     cfg = hebi.config.load_config(str(CONFIG_DIR / "tready-arm-A-2240-06G.cfg.yaml"))
     assert abs(cfg.user_data["home_position"][0] - 0.14) < 0.03
+
+
+def fake_ar_arm(targets, goals):
+    """Enough of a hebi arm for ArmMobileIOControl: records the IK targets and goals it is asked for."""
+    return SimpleNamespace(
+        size=6,
+        update=lambda: True,
+        ik_target_xyz_so3=lambda seed, xyz, rot: targets.append(np.array(xyz)) or np.zeros(6),
+        set_goal=goals.append,
+        last_feedback=SimpleNamespace(position_command=np.zeros(6), position=np.zeros(6)),
+        pending_command=SimpleNamespace(led=SimpleNamespace(color=None)),
+    )
 
 
 @pytest.mark.parametrize("use_gripper", [True, False])

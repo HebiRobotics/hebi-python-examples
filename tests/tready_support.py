@@ -162,18 +162,6 @@ def assert_no_motion(inputs):
     assert not np.any(arm.delta_xyz) and not np.any(arm.delta_rot_xyz)
 
 
-def fake_ar_arm(targets, goals):
-    """Enough of a hebi arm for ArmMobileIOControl: records the IK targets and goals it is asked for."""
-    return SimpleNamespace(
-        size=6,
-        update=lambda: True,
-        ik_target_xyz_so3=lambda seed, xyz, rot: targets.append(np.array(xyz)) or np.zeros(6),
-        set_goal=goals.append,
-        last_feedback=SimpleNamespace(position_command=np.zeros(6), position=np.zeros(6)),
-        pending_command=SimpleNamespace(led=SimpleNamespace(color=None)),
-    )
-
-
 def fake_gripper(state):
     gripper = SimpleNamespace(state=state)
     gripper.close = lambda: setattr(gripper, "state", 1.0)
