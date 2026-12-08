@@ -115,20 +115,11 @@ class TreadyInputs:
     deploy_safe: bool = True
     stow: bool = False
     stow_safe: bool = True
-    payload_deployed: bool = False
     override_startup: bool = False
     allow_startup: bool = True
     flatten_flippers: bool = False
     drive_safe: bool = True
     rear_up: bool = False
-
-    def __repr__(self) -> str:
-        return (
-            f"TreadyInputs(home={self.home}, base_motion={self.base_motion}, flippers={self.flippers}, align_flippers={self.align_flippers}, "
-            f"torque_mode={self.torque_mode}, torque_toggle={self.torque_toggle}, deploy={self.deploy}, deploy_safe={self.deploy_safe}, "
-            f"stow={self.stow} stow_safe={self.stow_safe}, payload_deployed={self.payload_deployed}, override_startup={self.override_startup}, "
-            f"allow_startup={self.allow_startup}, flatten_flippers={self.flatten_flippers}, drive_safe={self.drive_safe}, rear_up={self.rear_up})"
-        )
 
 
 @dataclass(eq=False)
