@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 
 import hebi
-import os
 from time import sleep
-from hebi_util import create_mobile_io_from_config
+from hebi_util import load_config_from_args, create_mobile_io_from_config
 from plotting import draw_plots
 
 # Initialize the interface for network connected modules
@@ -11,8 +10,9 @@ lookup = hebi.Lookup()
 sleep(2)
 
 # Config file
-example_config_file = "config/ex_gravity_compensation_toggle.cfg.yaml"  # Relative to this file directory
-example_config = hebi.config.load_config(os.path.join(os.path.dirname(os.path.realpath(__file__)), example_config_file))
+example_config = load_config_from_args(
+    "Toggle an arm between gravity compensation and holding position", "ex_gravity_compensation_toggle.cfg.yaml"
+)
 
 # Set up arm, and mobile_io from config
 arm = hebi.arm.create_from_config(example_config, lookup)

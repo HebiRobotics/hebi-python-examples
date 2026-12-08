@@ -2,36 +2,20 @@
 
 import hebi
 from time import time, sleep
-from hebi.util import create_mobile_io
+from hebi_util import load_config_from_args, wait_for_mobile_io
+
+# A double shoulder arm config, whose DoubledJointMirror plugin drives the second shoulder actuator
+example_config = load_config_from_args("Teach a double shoulder arm waypoints by hand, then play them back", "A-2099-07.cfg.yaml")
 
 # Set up to find actuators on the network
 lookup = hebi.Lookup()
 sleep(2)
 
-# Arm setup
-arm_family = "Arm"
-module_names = ['J1_base', 'J2A_shoulder1', 'J2B_shoulder2', 'J3_elbow', 'J4_wrist1', 'J5_wrist2', 'J6_wrist3']
-hrdf_file = "hrdf/A-2099-07.hrdf"
-gains_file = "gains/A-2099-07.xml"
+# Create Arm object, with its gains and plugins
+arm = hebi.arm.create_from_config(example_config, lookup)
 
-
-# Create Arm object
-arm = hebi.arm.create([arm_family], names=module_names, hrdf_file=hrdf_file, lookup=lookup)
-
-alt_shoulder_group = lookup.get_group_from_names(arm_family, ['J2B_shoulder1'])
-double_shoulder = hebi.arm.DoubledJointMirror(1, alt_shoulder_group)
-arm.add_plugin(double_shoulder)
-
-arm.load_gains(gains_file)
-
-# mobileIO setup
-phone_name = "mobileIO"
-
-# Create mobileIO object
-print('Waiting for Mobile IO device to come online...')
-m = create_mobile_io(lookup, arm_family, phone_name)
-if m is None:
-    raise RuntimeError("Could not find Mobile IO device")
+# Create mobileIO object, in the arm's family
+m = wait_for_mobile_io(lookup, example_config.families[0])
 m.set_led_color("blue")  # as we start in grav comp
 m.clear_text()  # Clear any garbage on screen
 m.update()

@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 
+import argparse
+import os
+
 import hebi
 import numpy as np
 from time import sleep, time
@@ -91,12 +94,22 @@ class DiffDrive:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Drive a differential drive base with a Mobile IO")
+    config_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config", "examples")
+    parser.add_argument("config", help=f"Base config: a path, or a file name in {config_dir}, e.g. ex_diff_drive.cfg.yaml")
+    args = parser.parse_args()
+    config_path = args.config if os.path.exists(args.config) else os.path.join(config_dir, args.config)
+    if not os.path.exists(config_path):
+        parser.error(f"No config file '{args.config}' (looked in {config_dir})")
+    cfg = hebi.config.load_config(config_path)
+    user_data = cfg.user_data or {}
+
     lookup = hebi.Lookup()
     sleep(2)
 
     # Base setup
-    base_family = "HEBI"
-    module_names = ["W1_left", "W2_right"]
+    base_family = cfg.families[0]
+    module_names = cfg.names
 
     # Create group
     group = lookup.get_group_from_names([base_family], module_names)
@@ -104,17 +117,18 @@ if __name__ == "__main__":
         raise RuntimeError(
             f"Could not find Diff Drive modules: {module_names} in family '{base_family}'"
         )
-    load_gains(group, "gains/diff_drive.xml")
+    load_gains(group, cfg.gains["diff_drive"])
 
     base = DiffDrive(group)
 
     # mobileIO setup
-    phone_name = "mobileIO"
-
-    print("Waiting for Mobile IO device to come online...")
-    m = create_mobile_io(lookup, base_family, phone_name)
-    if m is None:
-        raise RuntimeError("Could not find Mobile IO device")
+    mio_family = user_data.get("controller_family", cfg.families[0])
+    mio_name = user_data.get("controller_name", "mobileIO")
+    print("Looking for mobileIO device...")
+    while (m := create_mobile_io(lookup, mio_family, mio_name)) is None:
+        print(f"Waiting for mobileIO device '{mio_family}/{mio_name}' to come online...")
+        sleep(1)
+    print("mobileIO device found.")
     m.set_led_color("blue")
     m.update()
 

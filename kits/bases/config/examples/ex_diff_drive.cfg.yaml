@@ -1,0 +1,14 @@
+# HEBI Robot Config file
+# See https://github.com/HebiRobotics/robot-config/blob/main/README.adoc
+
+# Two-wheel differential drive base (ex_diff_drive_control.py)
+version: 1.0
+families: ["HEBI"]
+names: ["W1_left", "W2_right"]
+
+gains:
+  diff_drive: "../gains/diff_drive.xml"
+
+user_data:
+  controller_family: "HEBI"
+  controller_name: "mobileIO"

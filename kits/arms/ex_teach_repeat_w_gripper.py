@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 
-import os
 import hebi
 from time import time, sleep
-from hebi_util import create_mobile_io_from_config, create_gripper_from_config
+from hebi_util import load_config_from_args, create_mobile_io_from_config, create_gripper_from_config
 
 # Set up to find actuators on the network
 lookup = hebi.Lookup()
 sleep(2)
 
 # Config file
-example_config_file = "config/ex_teach_repeat_w_gripper.cfg.yaml"
-example_config = hebi.config.load_config(example_config_file)
+example_config = load_config_from_args(
+    "Teach an arm and gripper waypoints by hand, then play them back", "ex_teach_repeat_w_gripper.cfg.yaml"
+)
 
 if example_config.user_data is None:
     raise RuntimeError('This example requires user_data section of config to be populated. The loaded config does not have user_data.')

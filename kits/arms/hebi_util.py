@@ -1,3 +1,4 @@
+import argparse
 import hebi
 import os
 from hebi.util import create_mobile_io
@@ -7,6 +8,36 @@ import typing
 
 if typing.TYPE_CHECKING:
     from hebi.config import HebiConfig
+
+CONFIG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config')
+
+
+def load_config_from_args(description: str, example_config: str) -> 'HebiConfig':
+    """Load the config given on the command line: a path, or a file name in kits/arms/config.
+
+    These examples run as plain scripts (``python ex_AR_kit.py CONFIG``), so they can't use ``kits.common.config``.
+    """
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument('config', help=f'Arm config: a path, or a file name in {CONFIG_DIR}, e.g. {example_config}')
+    name = parser.parse_args().config
+    path = name if os.path.exists(name) else os.path.join(CONFIG_DIR, name)
+    if not os.path.exists(path):
+        parser.error(f"No config file '{name}' (looked in {CONFIG_DIR})")
+    return hebi.config.load_config(path)
+
+
+def wait_for_mobile_io(lookup, family: str, name: str = 'mobileIO'):
+    """Wait until the Mobile IO ``family``/``name`` is found, and return it (as ``kits.common.mobile_io`` does)."""
+    print('Looking for mobileIO device...')
+    tries = 0
+    while (mobile_io := create_mobile_io(lookup, family, name)) is None:
+        print(f"Waiting for mobileIO device '{family}/{name}' to come online...")
+        tries += 1
+        if tries % 10 == 0:
+            lookup.reset()
+        sleep(1)
+    print('mobileIO device found.')
+    return mobile_io
 
 
 def create_mobile_io_from_config(config: 'HebiConfig', lookup):
@@ -30,21 +61,7 @@ def create_mobile_io_from_config(config: 'HebiConfig', lookup):
     layout_file = os.path.join(cfg_dir, config.user_data['mobile_io_layout'])
 
     # Set up Mobile IO from config
-    mobile_io = None
-    print('Waiting for Mobile IO device to come online...')
-    num_retries = 10
-
-    while mobile_io is None and num_retries > 0:
-        mobile_io = create_mobile_io(lookup, family, name)
-
-        if mobile_io is None:
-            print(f"Couldn't find Mobile IO '{family}/{name}'. Check device status...")
-            sleep(1)
-        num_retries -= 1
-
-    if mobile_io is None:
-        raise RuntimeError("Failed to create Mobile IO from config.")
-
+    mobile_io = wait_for_mobile_io(lookup, family, name)
     mobile_io.resetUI()
     mobile_io.send_layout(layout_file=layout_file)
     mobile_io.update()
