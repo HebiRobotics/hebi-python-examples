@@ -551,17 +551,16 @@ def test_idle_starts_tracking_only_once_active_has_been_seen_off():
     assert isinstance(feed(idle, True), pt.PoseTeleopState)
 
 
-# ---------------------------------------------------------------- ex_leader_follower
+# ---------------------------------------------------------------- leader_follower
 
 
-def test_leader_follower_idle_holds(imitation, lookup):
-    """A1: Idle re-commands the follower with add_waypoint(position=...) and no `t`.
-    Also, the first update with no Mobile IO input read an attribute that was never set."""
-    from kits.arms.ex_leader_follower import FollowerControlState, LeaderFollowerControl, LeaderFollowerInputs
+def test_leader_follower_idle_holds(imitation, lookup, started):
+    """Idle held the follower with add_waypoint(position=...) and no `t`; reusing one config object for both
+    arms raised KeyError (create_from_config consumes its plugin entries)."""
+    from kits.arms import leader_follower as lf
 
-    # One config object per arm: create_from_config consumes the config's plugin entries.
-    leader_cfg = hebi.config.load_config(str(ARMS_CONFIG / "A-2085-06.cfg.yaml"))
-    follower_cfg = hebi.config.load_config(str(ARMS_CONFIG / "A-2085-06.cfg.yaml"))
+    leader_cfg = hebi.config.load_config(str(ARMS_CONFIG / "leader_follower_leader.cfg.yaml"))
+    follower_cfg = hebi.config.load_config(str(ARMS_CONFIG / "leader_follower_follower.cfg.yaml"))
     leader_family, follower_family = unique_family("leader"), unique_family("follower")
     imitation([(f, n) for f in (leader_family, follower_family) for n in leader_cfg.names])
     leader_cfg.families = [leader_family]
@@ -569,12 +568,62 @@ def test_leader_follower_idle_holds(imitation, lookup):
     leader = hebi.arm.create_from_config(leader_cfg, lookup)
     follower = hebi.arm.create_from_config(follower_cfg, lookup)
 
-    ctrl = LeaderFollowerControl(leader, follower, home_pose=HOME, homing_time=0.3)
-    ctrl.update(time.time(), None)  # no Mobile IO sample yet
-
-    assert run_until(lambda: ctrl.state is FollowerControlState.IDLE, lambda t: ctrl.update(t, LeaderFollowerInputs()))
-    ctrl.update(time.time(), LeaderFollowerInputs())
+    ctrl = started(lf.LeaderFollowerController(follower, leader, home_position=follower_cfg.user_data["home_position"]))
+    assert wait_for(ctrl, lf.LFIdleState, feed=lf.LeaderFollowerInputs)
     assert follower.trajectory is not None
+
+
+def test_leader_follower_reruns_the_double_shoulder_plugin(imitation, lookup):
+    """Follow re-runs the double-shoulder plugin after commanding the follower. It looked the plugin up as
+    DoubledJointMirror, which a config's `type: DoubledJoint` (the plugin's current name) isn't."""
+    from kits.arms import leader_follower as lf
+
+    class RecordingDoubledJoint(hebi.arm.DoubledJoint, plugin_name="TestRecordingDoubledJoint"):
+        def update(self, arm, dt):
+            self.commands.append(arm.pending_command[1].position)
+            return super().update(arm, dt)
+
+    leader_cfg = hebi.config.load_config(str(ARMS_CONFIG / "leader_follower_leader.cfg.yaml"))
+    follower_cfg = hebi.config.load_config(str(ARMS_CONFIG / "leader_follower_follower.cfg.yaml"))
+    leader_family, follower_family = unique_family("leader"), unique_family("follower")
+    groups = imitation(
+        [(f, n) for f in (leader_family, follower_family) for n in leader_cfg.names] + [(follower_family + "-mirror", "J2B")]
+    )
+    leader_cfg.families = [leader_family]
+    follower_cfg.families = [follower_family]
+    leader = hebi.arm.create_from_config(leader_cfg, lookup)
+    follower = hebi.arm.create_from_config(follower_cfg, lookup)
+    mirror = RecordingDoubledJoint(index=1, group=groups[follower_family + "-mirror"], mirror=True)
+    mirror.commands = []
+    follower.add_plugin(mirror)
+    ctrl = lf.LeaderFollowerController(follower, leader, home_position=follower_cfg.user_data["home_position"])
+
+    ctrl.leader_position = np.array([0.0, 0.7, 1.8, 2.2, -1.57, 0.0])
+    ctrl.leader_velocity = np.zeros(6)
+    assert lf.LFFollowState(ctrl).update(0.0) is None
+    assert mirror.commands == [pytest.approx(0.7)]
+
+
+def test_leader_follower_mobile_io_layout(fake_mobile_io):
+    """The layout file has the buttons the demo reads, and nothing is relabelled in code."""
+    import json
+
+    from kits.arms import leader_follower as lf
+    from kits.common.mobile_io import MobileIODevice, compose_layout
+
+    sent = []
+    fake_mobile_io.send_layout = lambda *, layout: sent.append(layout) or True
+    MobileIODevice(fake_mobile_io, lf.LAYOUT_FILE, lf.parse_mobile_feedback, quit_button=lf.QUIT_BUTTON).start()
+    widgets = json.loads(lf.LAYOUT_FILE.read_text(encoding="utf-8"))
+    assert sent == [compose_layout(widgets, "", "transparent")]
+    assert fake_mobile_io.calls == []
+
+    modes = {w["channels"][0]: w["parameters"]["mode"] for w in widgets}
+    assert modes == {"b1": "momentary", "b2": "toggle", "b3": "toggle", "b8": "momentary"}
+
+    fake_mobile_io.press(b2=1, b3=1)
+    inputs = lf.parse_mobile_feedback(fake_mobile_io)
+    assert inputs.follow and inputs.haptic_fbk and not inputs.home
 
 
 # ---------------------------------------------------------------- Rosie
