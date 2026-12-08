@@ -497,6 +497,15 @@ def test_mobile_io_pose_device(fake_mobile_io):
     assert ("add_text", ("Demo stopped.",)) in fake_mobile_io.calls[-2:], "close() says the demo stopped"
 
 
+def test_pose_teleop_demo_uses_the_phone_unless_given_a_haptic_config():
+    from kits.arms.pose_teleop_demo import parse_args
+
+    args = parse_args(["A-2580-06G.cfg.yaml"])
+    assert args.config == "A-2580-06G.cfg.yaml" and args.haptic is None and args.workspace is None
+    args = parse_args(["A-2580-06G.cfg.yaml", "--haptic", "haptic.cfg.yaml", "--workspace", "workspace_example.yaml"])
+    assert args.haptic == "haptic.cfg.yaml" and args.workspace == "workspace_example.yaml"
+
+
 def test_ar_idle_input_stops_an_arm_that_is_tracking():
     """The idle input is a placeholder pose: a tracking arm would follow it. It must stop tracking."""
     from kits.arms import pose_teleop as pt

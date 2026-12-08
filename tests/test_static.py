@@ -102,6 +102,8 @@ def test_ar_arm_demo_works_with_older_scipy():
         "camera/pan_tilt_mast.py",
         "arms/ar_control_sm.py",
         "arms/pose_teleop.py",
+        "haptic/haptic_teleop.py",
+        "haptic/haptic_input.py",
         "common/utils.py",
     ]:
         tree = ast.parse((KITS / path).read_text())

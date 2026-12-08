@@ -1,0 +1,18 @@
+# Example haptic workspace (positions in the arm's base frame, meters).
+# Use with: python -m kits.arms.pose_teleop_demo ARM_CONFIG --haptic HAPTIC_CONFIG --workspace workspace_example.yaml
+# Shapes are described in kits/haptic/sdf.py.
+
+# The arm's target is kept inside this shape; near its edge the handle is pushed back in.
+limits:
+  type: box
+  center: [0.45, 0.0, 0.15]
+  size: [0.20, 0.35, 0.25]   # half-extents
+  stiffness: 300             # N/m
+  damping: 5                 # N s/m
+
+# Felt as springs when the arm's end effector is inside them.
+obstacles:
+  - type: sphere
+    center: [0.5, 0.0, 0.0]
+    radius: 0.08
+    stiffness: 200

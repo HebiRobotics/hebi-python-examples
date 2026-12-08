@@ -44,6 +44,22 @@ motion in different frames:
 To try another mapping, write a function like these and pass it as
 ``mapping=`` to the controller. ``inputs.xyz_scaling`` already includes the
 controller's per-axis ``xyz_scale``.
+
+**Devices.** Any input device that reads an operator device into
+``PoseInputs`` can drive the controller; ``run(controller, device)``
+(``kits/common/input_device.py``) is the main loop. The Mobile IO and haptic
+demos differ only in the device they build and the mapping that suits it
+(``pose_teleop_demo.py``).
+
+**Other options**, the same for any device:
+
+* ``workspace_limits``: a signed-distance function (see ``kits/haptic/sdf.py``).
+  The target stops at the boundary; see :class:`WorkspaceClutch`.
+* ``ik_seed``: a plain function ``(controller, ref) -> joints`` that IK starts
+  from, :func:`engage_seed` (default) or :func:`home_elbow_seed`.
+* ``teleop_gains``: ``(tracking, default)`` gains to swap in while tracking,
+  with the arm's ``ImpedanceController`` plugin turned on. ``from_config`` reads
+  them from the config's ``gains: impedance:`` and ``gains: default:``.
 """
 
 from __future__ import annotations
@@ -54,6 +70,7 @@ from typing import TYPE_CHECKING, Any
 
 import hebi
 import numpy as np
+from hebi.arm import ImpedanceController
 
 from kits.common.config import user_data
 from kits.common.state_machine import ControllerState
@@ -117,6 +134,56 @@ def base_frame_mapping(ref: EngageReference, inputs: PoseInputs):
     xyz = ref.arm_xyz + inputs.xyz_scaling * (inputs.xyz - ref.device_xyz)
     rot = inputs.rot @ ref.device_rot.T @ ref.arm_rot
     return xyz, rot
+
+
+def engage_seed(controller: PoseTeleopController, ref: EngageReference) -> NDArray[np.float64]:
+    """IK seed: the arm's joints when tracking started."""
+    return ref.arm_joints
+
+
+def home_elbow_seed(controller: PoseTeleopController, ref: EngageReference) -> NDArray[np.float64]:
+    """IK seed: the arm's current joints, with joint 3 (the elbow) from the home pose so IK keeps the elbow up."""
+    seed = controller.current_position()
+    if seed.size > 2:
+        seed[2] = controller.arm_home[2]
+    return seed
+
+
+if TYPE_CHECKING:
+    IKSeed: TypeAlias = Callable[["PoseTeleopController", EngageReference], "NDArray[np.float64]"]
+    # Signed distance to a surface and the direction away from it; negative inside
+    WorkspaceLimits: TypeAlias = Callable[["NDArray[np.float64]"], tuple[float, "NDArray[np.float64]"]]
+
+
+class WorkspaceClutch:
+    """Keeps the mapped end-effector target inside workspace limits.
+
+    While the mapped target is outside, its motion adds up as an overshoot that
+    is taken off the target, so the arm stays at the boundary and the
+    device-to-arm offset shifts. Once the mapped target is back inside, the arm
+    follows the device again. Reset when tracking starts.
+
+    :param margin: Distance (m) inside the limits at which ``at_limits`` turns on.
+    """
+
+    def __init__(self, limits: WorkspaceLimits, margin: float = 0.02):
+        self.limits = limits
+        self.margin = margin
+        self.reset()
+
+    def reset(self):
+        # The last target before clutching, e.g. for a force pushing the device back inside
+        self.raw_target: NDArray[np.float64] | None = None
+        self.at_limits = False
+        self._overshoot = np.zeros(3)
+
+    def apply(self, xyz: NDArray[np.float64]) -> NDArray[np.float64]:
+        dist, _ = self.limits(xyz)
+        if self.raw_target is not None and dist >= 0.0:
+            self._overshoot += xyz - self.raw_target
+        self.raw_target = np.array(xyz, dtype=np.float64)
+        self.at_limits = dist > -self.margin
+        return xyz - self._overshoot
 
 
 @dataclass(eq=False)
@@ -190,6 +257,14 @@ class PoseTeleopState(ControllerState["PoseTeleopController"]):
             arm_joints=np.array(arm_position, dtype=np.float64),
         )
 
+    def on_enter(self, from_state, **kwargs):
+        if self.controller.workspace is not None:
+            self.controller.workspace.reset()
+        self.controller.set_teleop_gains(True)
+
+    def on_exit(self, to_state, **kwargs):
+        self.controller.set_teleop_gains(False)
+
     def receive_inputs(self, t_now, inputs: PoseInputs, **kwargs):
         self.controller.apply_gripper(inputs)
         if self.has_request:
@@ -210,7 +285,7 @@ class PoseTeleopState(ControllerState["PoseTeleopController"]):
 
         scaled = replace(inputs, xyz_scaling=inputs.xyz_scaling * controller.xyz_scale)
         xyz_target, rot_target = controller.mapping(self.ref, scaled)
-        xyz_target = controller.adjust_target(xyz_target)
+        xyz_target = controller.limit_to_workspace(xyz_target)
 
         # With scaling at 0, keep re-zeroing the device reference so the arm doesn't
         # jump to an accumulated offset when scaling is turned back up.
@@ -218,7 +293,7 @@ class PoseTeleopState(ControllerState["PoseTeleopController"]):
             self.ref = replace(self.ref, device_xyz=np.array(inputs.xyz, dtype=np.float64))
 
         try:
-            return controller.arm.ik_target_xyz_so3(controller.ik_seed(self.ref), xyz_target, rot_target)
+            return controller.arm.ik_target_xyz_so3(controller.ik_seed(controller, self.ref), xyz_target, rot_target)
         except Exception as e:  # noqa: BLE001 - skip one bad IK sample rather than end the demo
             print(f"{controller.prefix}IK failed ({e}) for xyz={xyz_target}, skipping sample")
             return None
@@ -228,7 +303,7 @@ class PoseTeleopController(ArmController[PoseInputs]):
     """Arm whose end effector follows a pose device. Homes to a joint-space ``home_position``.
 
     :param mapping: Turns the device's motion since engage into an end-effector
-        target. See the module docstring.
+        target. See the module docstring, also for the other options.
     """
 
     def __init__(
@@ -242,6 +317,9 @@ class PoseTeleopController(ArmController[PoseInputs]):
         traj_duration: float = 1.0,
         xyz_scale: Sequence[float] | NDArray[np.float64] | None = None,
         playback_goal: hebi.arm.Goal | None = None,
+        workspace_limits: WorkspaceLimits | None = None,
+        ik_seed: IKSeed = engage_seed,
+        teleop_gains: tuple[hebi.GroupCommand, hebi.GroupCommand] | None = None,
         name: str = "Arm",
         input_timeout: float | None = 1.0,
     ):
@@ -259,32 +337,67 @@ class PoseTeleopController(ArmController[PoseInputs]):
         self.xyz_scale = np.ones(3) if xyz_scale is None else np.asarray(xyz_scale, dtype=np.float64)
         self.playback_goal = playback_goal
         self.playback_start = None if playback_goal is None else _first_position(playback_goal)
+        self.workspace = None if workspace_limits is None else WorkspaceClutch(workspace_limits)
+        self.ik_seed = ik_seed
+        self.impedance = arm.get_plugin_by_type(ImpedanceController)
+        # Used only together with an impedance controller
+        self.teleop_gains = teleop_gains if self.impedance is not None else None
 
     @classmethod
-    def from_config(cls, arm: Arm, cfg: hebi.config.HebiConfig, gripper: Gripper | None = None, **kwargs: Any):
+    def from_config(
+        cls,
+        arm: Arm,
+        cfg: hebi.config.HebiConfig,
+        gripper: Gripper | None = None,
+        *,
+        default_traj_duration: float = 1.0,
+        **kwargs: Any,
+    ):
         """Read ``home_position`` (required) and homing time (:func:`~kits.arms.arm_controller.homing_config`),
-        trajectory duration, ``xyz_scale`` and ``playback_file`` (see :func:`load_playback_goal`) from ``cfg.user_data``.
+        trajectory duration (``default_traj_duration`` if the config has none), ``xyz_scale`` and
+        ``playback_file`` (see :func:`load_playback_goal`) from ``cfg.user_data``, and ``teleop_gains``
+        from ``cfg.gains`` if it has both ``impedance`` and ``default``.
 
         Accepts the key spellings used in the kit configs
         (``homing_duration``/``homing_time``, ``trajectory_duration``/``teleop_trajectory_duration``/``delay_time``).
         Keyword arguments override the config.
         """
         params = {
-            "traj_duration": float(user_data(cfg, "trajectory_duration", "teleop_trajectory_duration", "delay_time", default=1.0)),
+            "traj_duration": float(
+                user_data(cfg, "trajectory_duration", "teleop_trajectory_duration", "delay_time", default=default_traj_duration)
+            ),
             "xyz_scale": user_data(cfg, "xyz_scale", default=None),
             "playback_goal": load_playback_goal(cfg, arm.size),
         }
+        gains = cfg.gains or {}
+        if "impedance" in gains and "default" in gains:
+            params["teleop_gains"] = (_gains_command(arm, gains["impedance"]), _gains_command(arm, gains["default"]))
         return super().from_config(arm, cfg, gripper, **{**params, **kwargs})
 
-    # Hooks for controllers that need more than a mapping function
-
-    def adjust_target(self, xyz: NDArray[np.float64]) -> NDArray[np.float64]:
-        """Change the mapped end-effector position before IK (e.g. to keep it in a workspace). Unchanged by default."""
+    def limit_to_workspace(self, xyz: NDArray[np.float64]) -> NDArray[np.float64]:
+        """``xyz`` kept inside the workspace limits, if any; the arm's LEDs are magenta near them."""
+        if self.workspace is None:
+            return xyz
+        was_at_limits = self.workspace.at_limits
+        xyz = self.workspace.apply(xyz)
+        if self.workspace.at_limits != was_at_limits:
+            self.arm.pending_command.led.color = "magenta" if self.workspace.at_limits else "transparent"
         return xyz
 
-    def ik_seed(self, ref: EngageReference) -> NDArray[np.float64]:
-        """Joint positions to start IK from. Default: the arm's joints at engage."""
-        return ref.arm_joints
+    def set_teleop_gains(self, tracking: bool):
+        """Swap in the tracking gains and turn on impedance control, or back. Nothing without ``teleop_gains``."""
+        if self.teleop_gains is None:
+            return
+        tracking_gains, default_gains = self.teleop_gains
+        # Not load_gains(): it waits for an acknowledgement, and state hooks must not block
+        self.arm.group.send_command(tracking_gains if tracking else default_gains)
+        self.impedance.enabled = tracking
+
+
+def _gains_command(arm: Arm, gains_file: str) -> hebi.GroupCommand:
+    cmd = hebi.GroupCommand(arm.size)
+    cmd.read_gains(gains_file)
+    return cmd
 
 
 def load_playback_goal(cfg: hebi.config.HebiConfig, dof: int) -> hebi.arm.Goal | None:
