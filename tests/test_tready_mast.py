@@ -6,11 +6,18 @@ from types import SimpleNamespace
 def test_mast_idle_input_stops_the_mast_and_leaves_the_light_on():
     from contextlib import nullcontext
 
-    from kits.camera.pan_tilt_mast import CameraMastTeleopState, MastController, MastInputs
+    from kits.camera.pan_tilt_mast import (
+        CameraMastTeleopState,
+        MastController,
+        MastInputs,
+    )
 
     velocities = []
     camera = SimpleNamespace(lock=nullcontext())
-    controller = SimpleNamespace(camera=camera, mast=SimpleNamespace(set_velocity=lambda t, v: velocities.append(v)))
+    controller = SimpleNamespace(
+        camera=camera,
+        mast=SimpleNamespace(set_velocity=lambda t, v: velocities.append(v)),
+    )
     controller.set_camera = MastController.set_camera.__get__(controller)
     teleop = CameraMastTeleopState(controller)
     teleop.receive_inputs(0.0, MastInputs.idle())
