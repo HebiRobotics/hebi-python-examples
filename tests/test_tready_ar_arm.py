@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 
 import numpy as np
-from tready_support import FakeTablet, copy_layout, fake_gripper, poll_updater
+from tready_support import FakeTablet, copy_layout, fake_gripper
 
 
 def test_ar_gripper_toggles_per_press_and_a_new_layout_leaves_it(monkeypatch, tmp_path):
@@ -24,7 +24,7 @@ def test_ar_gripper_toggles_per_press_and_a_new_layout_leaves_it(monkeypatch, tm
     gripper = fake_gripper(0.0)
     gripper.close = lambda: setattr(gripper, "state", 1.0)
     ring = demo.BUTTONS["gripper"]
-    updater = mm.TreadyMobileIO(
+    device = mm.TreadyMobileIO(
         tablet.m,
         {
             TreadyTeleopState: mobile_io.LayoutConfig(
@@ -43,13 +43,13 @@ def test_ar_gripper_toggles_per_press_and_a_new_layout_leaves_it(monkeypatch, tm
     def poll(**buttons):
         tablet.press(**buttons)
         now[0] += 0.01
-        result = poll_updater(updater, tablet.m)
+        result = device.poll(0.0)
         tablet.prev = dict(tablet.buttons)
         if result is not None:
             controller.apply_gripper(result[1])
         return result
 
-    updater.base_transition_handler(SimpleNamespace(), object.__new__(TreadyTeleopState))
+    device.base_transition_handler(SimpleNamespace(), object.__new__(TreadyTeleopState))
     poll()
     poll(b4=1)
     assert gripper.state == 1.0
@@ -58,7 +58,7 @@ def test_ar_gripper_toggles_per_press_and_a_new_layout_leaves_it(monkeypatch, tm
     assert gripper.state == 1.0 and (ring, 1) in tablet.rings
     # A layout sent again resets every button: the gripper stays closed, and its ring is lit again
     tablet.rings.clear()
-    updater.base_transition_handler(SimpleNamespace(), object.__new__(TreadyTeleopState))
+    device.base_transition_handler(SimpleNamespace(), object.__new__(TreadyTeleopState))
     poll()
     poll()
     assert gripper.state == 1.0 and tablet.rings == [(ring, 1)]

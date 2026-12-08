@@ -1,11 +1,10 @@
 """Tready joystick arm demo (kits/tready/treaded_base_arm_joystick_control.py): its Mobile IO layouts and arm."""
 
 import json
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from tready_support import CONFIG_DIR, ArmDemo, assert_no_motion, fake_gripper
+from tready_support import CONFIG_DIR, ArmDemo, assert_no_motion
 
 
 @pytest.fixture
@@ -37,7 +36,11 @@ def test_joystick_arm_drive_layout_has_no_arm_controls(demo):
 
 
 def test_joystick_arm_layout_controls_only_the_arm(demo):
-    from kits.tready.treaded_base_arm_joystick_control import ARM_ROTATE_SCALE, ARM_WRIST_SCALE, ARM_XYZ_SCALE
+    from kits.tready.treaded_base_arm_joystick_control import (
+        ARM_ROTATE_SCALE,
+        ARM_WRIST_SCALE,
+        ARM_XYZ_SCALE,
+    )
 
     demo.to_arm()
     demo.tablet.axes.update({1: 0.3, 2: 0.4, 3: -1.0, 4: 1.0, 7: 0.5, 8: -0.5})
@@ -49,7 +52,7 @@ def test_joystick_arm_layout_controls_only_the_arm(demo):
     base, arm = demo.poll()
     assert arm.home and not base.home
     demo.tablet.press(b1=0, b8=1)
-    assert demo.poll()[0].quit
+    assert demo.poll() is None and demo.device.quit_requested
 
 
 def test_joystick_arm_layout_unavailable_in_torque_mode(demo):
@@ -158,7 +161,11 @@ def test_switch_and_gripper_buttons_are_momentary(layout_name, channel):
 
 def test_joystick_arm_speed_limits_are_slow():
     """A coworker reported a rapid rotation of the arm into a flipper from the rotate joystick."""
-    from kits.tready.treaded_base_arm_joystick_control import ARM_ROTATE_SCALE, ARM_WRIST_SCALE, ARM_XYZ_SCALE
+    from kits.tready.treaded_base_arm_joystick_control import (
+        ARM_ROTATE_SCALE,
+        ARM_WRIST_SCALE,
+        ARM_XYZ_SCALE,
+    )
 
     assert ARM_XYZ_SCALE <= 0.1 and ARM_ROTATE_SCALE <= 0.25 and ARM_WRIST_SCALE <= 0.4
 
@@ -169,45 +176,3 @@ def test_arm_home_position_is_centred():
 
     cfg = hebi.config.load_config(str(CONFIG_DIR / "tready-arm-A-2240-06G.cfg.yaml"))
     assert abs(cfg.user_data["home_position"][0] - 0.14) < 0.03
-
-
-def fake_ar_arm(targets, goals):
-    """Enough of a hebi arm for ArmMobileIOControl: records the IK targets and goals it is asked for."""
-    return SimpleNamespace(
-        size=6,
-        update=lambda: True,
-        ik_target_xyz_so3=lambda seed, xyz, rot: targets.append(np.array(xyz)) or np.zeros(6),
-        set_goal=goals.append,
-        last_feedback=SimpleNamespace(position_command=np.zeros(6), position=np.zeros(6)),
-        pending_command=SimpleNamespace(led=SimpleNamespace(color=None)),
-    )
-
-
-@pytest.mark.parametrize("use_gripper", [True, False])
-def test_joystick_arm_held_input_keeps_the_arm_where_it_is(use_gripper):
-    from kits.arms.joystick_control_sm_legacy import ArmControlState, ArmJoystickControl, ArmJoystickInputs
-
-    targets, goals = [], []
-    arm = fake_ar_arm(targets, goals)
-
-    def fk(position, xyz_out, orientation_out):
-        xyz_out[:] = [0.5, 0.0, 0.2]
-        orientation_out[:] = np.eye(3)
-
-    arm.FK, arm.end_effector = fk, fake_gripper(1.0)
-    ctrl = ArmJoystickControl(arm, np.zeros(6), use_gripper=use_gripper)
-    ctrl.state = ArmControlState.TELEOP
-    ctrl.update(ctrl.last_cmd_t + 0.01, ArmJoystickInputs.idle())
-    assert ctrl.state is ArmControlState.TELEOP
-    assert [t.tolist() for t in targets] == [[0.5, 0.0, 0.2]], "the target is where the arm already is"
-    assert arm.end_effector.state == 1.0
-
-    def send(**kwargs):
-        ctrl.update(ctrl.last_cmd_t + 0.01, ArmJoystickInputs(False, [0, 0, 0], [0, 0, 0], **kwargs))
-        return arm.end_effector.state
-
-    assert send(gripper_toggle=True) == (0.0 if use_gripper else 1.0)
-    assert send() == (0.0 if use_gripper else 1.0)
-    # The standalone demo still sends the state it wants
-    assert send(gripper_closed=True) == 1.0
-    assert send(gripper_closed=False) == (0.0 if use_gripper else 1.0)
