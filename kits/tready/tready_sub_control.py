@@ -5,7 +5,8 @@ import numpy as np
 
 import hebi
 from hebi.util import create_mobile_io
-from .tready_utils import load_gains, set_mobile_io_instructions
+from kits.common.gains import load_gains
+from kits.common.mobile_io import set_mobile_io_instructions
 from .treaded_base_core import TreadyControlState, TreadyInputs, ChassisVelocity
 from .tready import (
     TreadyBase,

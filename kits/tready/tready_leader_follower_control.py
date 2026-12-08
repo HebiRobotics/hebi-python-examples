@@ -22,7 +22,9 @@ from hebi.arm import Gripper
 
 
 if __name__ == "__main__":
-    from .tready_utils import set_mobile_io_instructions, setup_base
+    from kits.common.mobile_io import set_mobile_io_instructions
+
+    from .tready_utils import setup_base
 
     lookup = hebi.Lookup()
     sleep(2)

@@ -1,5 +1,6 @@
 """Helpers shared across kits: kits/common/utils.py, the config helpers in kits/common/config.py,
-the Mobile IO helpers in kits/common/mobile_io.py and the device main loop in kits/common/input_device.py."""
+the Mobile IO helpers in kits/common/mobile_io.py, load_gains in kits/common/gains.py and the device
+main loop in kits/common/input_device.py."""
 
 import re
 from types import SimpleNamespace
@@ -78,20 +79,39 @@ def test_set_mobile_io_instructions(fake_mobile_io, capsys):
     assert "[mobileIO] Ready" in capsys.readouterr().out
 
 
+def test_load_gains_sends_several_times_and_only_warns_on_a_bad_file(monkeypatch, tmp_path, capsys):
+    from kits.common import gains
+
+    monkeypatch.setattr(gains, "sleep", lambda s: None)
+    sent = []
+    group = SimpleNamespace(size=2, send_command=sent.append)
+
+    gains.load_gains(group, tmp_path / "missing.xml")
+    assert sent == [] and "Could not load gains" in capsys.readouterr().out
+
+    monkeypatch.setattr(gains.hebi, "GroupCommand", lambda size: SimpleNamespace(read_gains=lambda path: None))
+    gains.load_gains(group, "gains.xml", sends=3)
+    assert len(sent) == 3
+
+
 class FakeController:
-    def __init__(self, stop_after=None):
-        self.events = []
+    def __init__(self, stop_after=None, name="", events=None):
+        self.events = [] if events is None else events
         self.inputs = []
         self.stop_after = stop_after
+        self.name = name
         self._running = False
 
     def start(self):
-        self.events.append("controller.start")
+        self.events.append(f"{self.name or 'controller'}.start")
         self._running = True
 
     def stop(self):
-        self.events.append("controller.stop")
+        self.events.append(f"{self.name or 'controller'}.stop")
         self._running = False
+
+    def start_logging(self, directory, prefix):
+        self.events.append(f"log {prefix} in {directory}")
 
     @property
     def running(self):
@@ -108,8 +128,9 @@ class FakeDevice:
         self.quit_requested = False
         self.fail_on_start = fail_on_start
 
-    def attach(self, controller):
-        self.events = controller.events
+    def attach(self, controllers):
+        self.attached = controllers
+        self.events = (controllers[0] if isinstance(controllers, list) else controllers).events
         self.events.append("device.attach")
 
     def start(self):
@@ -118,10 +139,10 @@ class FakeDevice:
             raise RuntimeError("no device")
 
     def poll(self):
-        if not self.samples:
+        self.events.append("device.poll")
+        if not self.samples or self.samples[0] == "quit":
             self.quit_requested = True
-            return None
-        return self.samples.pop(0)
+        return self.samples.pop(0) if self.samples else None
 
     def flush(self):
         self.events.append("device.flush")
@@ -219,3 +240,32 @@ def test_run_closes_the_device_if_starting_fails():
         raise AssertionError("the start error propagates")
     assert "controller.start" not in controller.events and "controller.stop" not in controller.events
     assert controller.events[-1] == "device.close"
+
+
+def test_run_feeds_each_controller_its_own_input(tmp_path):
+    events = []
+    base, arm = FakeController(name="Base", events=events), FakeController(name="Arm", events=events)
+    device = FakeDevice([(1, "a"), (None, "b"), None, (2, None)])
+    run([base, arm], device, log_dir=tmp_path)
+    assert device.attached == [base, arm]
+    assert base.inputs == [1, 2] and arm.inputs == ["a", "b"], "a None entry isn't passed on"
+    assert events[:6] == ["device.attach", "device.start", f"log base in {tmp_path}", "Base.start", f"log arm in {tmp_path}", "Arm.start"]
+    assert events[-3:] == ["Arm.stop", "Base.stop", "device.close"], "stopped in reverse order, then closed"
+
+
+def test_run_rejects_a_sample_with_the_wrong_number_of_inputs():
+    events = []
+    base, arm = FakeController(name="Base", events=events), FakeController(name="Arm", events=events)
+    try:
+        run([base, arm], FakeDevice([(1,)]))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a 1-tuple for 2 controllers is an error")
+    assert events[-3:] == ["Arm.stop", "Base.stop", "device.close"]
+
+
+def test_run_does_not_feed_the_sample_that_quits():
+    controller, device = FakeController(), FakeDevice([1, "quit"])
+    run(controller, device)
+    assert controller.inputs == [1]

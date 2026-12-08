@@ -4,7 +4,8 @@ from time import time, sleep
 import datetime
 import os
 from os.path import join
-from .tready_utils import load_gains, set_mobile_io_instructions
+from kits.common.gains import load_gains
+from kits.common.mobile_io import set_mobile_io_instructions
 from .treaded_base_core import TreadyControlState, TreadyInputs, ChassisVelocity
 from .treadward import (
     TreadwardBase,

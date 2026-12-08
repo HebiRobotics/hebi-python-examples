@@ -11,7 +11,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from kits.tready.treaded_base import (
+from kits.common.mobile_io import set_mobile_io_instructions
+from kits.tready.treaded_base_legacy import (
     TreadyAligningState,
     TreadyCompliantFlippersState,
     TreadyEStopState,
@@ -22,9 +23,8 @@ from kits.tready.treaded_base import (
     TreadyStartupState,
     TreadyTeleopState,
 )
-from kits.tready.tready_utils import set_mobile_io_instructions
 
-from .treaded_base_core import (
+from .treaded_base_core_legacy import (
     ChassisVelocity,
     ControllerState,
     TreadyInputs,
@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 
     from hebi._internal.mobile_io import MobileIO
 
-    from .treaded_base import TreadedBaseController
+    from .treaded_base_legacy import TreadedBaseController
 
 
 class MobileIOModes(Enum):
