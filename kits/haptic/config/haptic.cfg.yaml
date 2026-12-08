@@ -1,0 +1,22 @@
+# HEBI haptic arm device config (PLACEHOLDER: set family/name and buttons for your device).
+# Read by hebi.experimental.HapticArm.from_config plus the haptic demos; this is not a robot config.
+
+family: HEBI        # placeholder
+name: haptic        # placeholder (HapticArm's default name)
+feedback_frequency: 300 # [Hz]
+command_lifetime: 0.25  # [s]
+
+# Optional demo settings (read by kits/haptic/haptic_teleop.py, not HapticArm)
+teleop_frequency: 100        # [Hz] how often the handle is read
+ffbk_stiffness_N_per_m: 100  # spring on the arm's tracking error, felt on the handle
+
+# Which handle button does what: "<b1..b4>:<press|release|hold|toggle>".
+# Every action is optional. teleop only counts with the handle floating, and
+# playback only with it docked, so they can share a button. See kits/haptic/haptic_input.py.
+buttons:
+  teleop: b1:hold       # arm follows the handle while held (and the handle is floating)
+  gripper: b2:toggle    # each press opens/closes the gripper
+  home: b3:press        # home the arm (from idle or while tracking)
+  clear_fault: b4:press # clear an overtorque fault
+  playback: b1:hold     # handle docked: replay the arm config's playback_file (if it names one)
+  # quit: b4:hold       # end the demo (Ctrl+C otherwise); every button is used above, so free one first

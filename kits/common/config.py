@@ -40,17 +40,20 @@ def add_config_argument(parser: argparse.ArgumentParser, name: str, help: str, *
         parser.add_argument(name, metavar=name.upper(), nargs=nargs, help=help)
 
 
+def find_config(name: str | Path, *config_dirs: str | Path) -> Path:
+    """Path of a config given by path, or by file name from the first of ``config_dirs`` that has it."""
+    path = Path(name)
+    if path.exists():
+        return path
+    for config_dir in config_dirs:
+        if (candidate := Path(config_dir) / name).exists():
+            return candidate
+    raise FileNotFoundError(f"No config file '{name}' (looked in {', '.join(str(d) for d in config_dirs)})")
+
+
 def load_config(name: str | Path, *config_dirs: str | Path) -> hebi.config.HebiConfig:
     """Load a config by path, or by file name from the first of ``config_dirs`` that has it."""
-    path = Path(name)
-    if not path.exists():
-        for config_dir in config_dirs:
-            if (candidate := Path(config_dir) / name).exists():
-                path = candidate
-                break
-        else:
-            raise FileNotFoundError(f"No config file '{name}' (looked in {', '.join(str(d) for d in config_dirs)})")
-    return hebi.config.load_config(str(path))
+    return hebi.config.load_config(str(find_config(name, *config_dirs)))
 
 
 def user_data(cfg: hebi.config.HebiConfig, *keys: str, default=None):
