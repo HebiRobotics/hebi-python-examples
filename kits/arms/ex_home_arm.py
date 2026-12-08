@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 
 import hebi
-import os
 from time import sleep
 from plotting import draw_plots
+from hebi_util import load_config_from_args
 
 # Initialize the interface for network connected modules
 # Lookup class is used to find modules on the network
@@ -22,8 +22,7 @@ sleep(2)  # Wait for a few seconds to find modules
 # For example, if you have a 5-DoF T-Series arm, replace the config file
 # with "config/A-2580-05.cfg.yaml"
 
-example_config_file = "config/A-2085-06.cfg.yaml"  # Relative to this file directory
-example_config = hebi.config.load_config(os.path.join(os.path.dirname(os.path.realpath(__file__)), example_config_file))
+example_config = load_config_from_args("Move an arm to its home position", "A-2085-06.cfg.yaml")
 
 # Set up arm from config
 arm = hebi.arm.create_from_config(example_config, lookup)

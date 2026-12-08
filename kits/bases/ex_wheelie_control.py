@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 
+import argparse
+import os
+
 import hebi
 import numpy as np
 from time import sleep, time
@@ -78,12 +81,22 @@ class WheelieDrive:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Drive a Wheelie base with a Mobile IO")
+    config_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config", "examples")
+    parser.add_argument("config", help=f"Base config: a path, or a file name in {config_dir}, e.g. ex_wheelie.cfg.yaml")
+    args = parser.parse_args()
+    config_path = args.config if os.path.exists(args.config) else os.path.join(config_dir, args.config)
+    if not os.path.exists(config_path):
+        parser.error(f"No config file '{args.config}' (looked in {config_dir})")
+    cfg = hebi.config.load_config(config_path)
+    user_data = cfg.user_data or {}
+
     lookup = hebi.Lookup()
     sleep(2)
 
     # Base setup
-    base_family = "Chevron"
-    module_names = ["W1_front-left", "W2_front-right", "W3_rear-left", "W4_rear-right"]
+    base_family = cfg.families[0]
+    module_names = cfg.names
 
     # Create group
     group = lookup.get_group_from_names([base_family], module_names)
@@ -92,14 +105,16 @@ if __name__ == "__main__":
             f"Could not find Wheelie modules: {module_names} in family '{base_family}'"
         )
 
-    base = DiffDrive(group)
+    base = WheelieDrive(group)
 
-    print("Waiting for Mobile IO device to come online...")
-    m = create_mobile_io(lookup, base_family, phone_name)
-    while m is None:
-        print("Looking for MobileIO...")
-        time.sleep(1)
-        m = create_mobile_io(lookup, base_family)
+    # mobileIO setup
+    mio_family = user_data.get("controller_family", cfg.families[0])
+    mio_name = user_data.get("controller_name", "mobileIO")
+    print("Looking for mobileIO device...")
+    while (m := create_mobile_io(lookup, mio_family, mio_name)) is None:
+        print(f"Waiting for mobileIO device '{mio_family}/{mio_name}' to come online...")
+        sleep(1)
+    print("mobileIO device found.")
     m.set_led_color("blue")
     m.update()
 

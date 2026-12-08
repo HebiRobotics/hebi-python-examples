@@ -21,9 +21,8 @@ The following example is for the "Gimbal" demo:
 """
 
 import hebi
-import os
 from time import sleep
-from hebi_util import create_mobile_io_from_config
+from hebi_util import load_config_from_args, create_mobile_io_from_config
 from plotting import draw_plots
 
 # NOTE: Angle wraparound is an unresolved issue which can lead to unstable behaviour for any case involving rotational positional control.
@@ -36,8 +35,9 @@ lookup = hebi.Lookup()
 sleep(2)
 
 # Config file
-example_config_file = "config/ex_impedance_control_gimbal.cfg.yaml"  # Relative to this file directory
-example_config = hebi.config.load_config(os.path.join(os.path.dirname(os.path.realpath(__file__)), example_config_file))
+example_config = load_config_from_args(
+    "Impedance control: keep the end effector level like a gimbal", "ex_impedance_control_gimbal.cfg.yaml"
+)
 
 # Set up arm, and mobile_io from config
 arm = hebi.arm.create_from_config(example_config, lookup)

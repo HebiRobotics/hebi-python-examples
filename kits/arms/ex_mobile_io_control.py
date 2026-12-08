@@ -7,18 +7,16 @@ The correct way to store waypoints is by using se3 coordinates, and converting t
 """
 
 import hebi
-import os
 import numpy as np
 from time import sleep
-from hebi_util import create_mobile_io_from_config
+from hebi_util import load_config_from_args, create_mobile_io_from_config
 
 # Initialize the interface for network connected modules
 lookup = hebi.Lookup()
 sleep(2)
 
 # Config file
-example_config_file = "config/ex_mobile_io_control.cfg.yaml"  # Relative to this file directory
-example_config = hebi.config.load_config(os.path.join(os.path.dirname(os.path.realpath(__file__)), example_config_file))
+example_config = load_config_from_args("Move an arm between waypoints with Mobile IO buttons", "ex_mobile_io_control.cfg.yaml")
 
 if example_config.user_data is None:
     raise RuntimeError('This example requires user_data section of config to be populated. The loaded config does not have user_data.')

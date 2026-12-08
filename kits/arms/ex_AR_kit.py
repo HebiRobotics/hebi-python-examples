@@ -1,20 +1,17 @@
 #!/usr/bin/env python3
 
 import hebi
-from os.path import join, dirname, realpath
 import numpy as np
 from scipy.spatial.transform import Rotation as R
 from time import sleep
-from hebi_util import create_mobile_io_from_config
+from hebi_util import load_config_from_args, create_mobile_io_from_config
 
 # Initialize the interface for network connected modules
 lookup = hebi.Lookup()
 sleep(2)
 
 # Config file
-# Relative to this file directory
-example_config_file = join(dirname(__file__), "config/ex_AR_kit.cfg.yaml")
-example_config = hebi.config.load_config(example_config_file)
+example_config = load_config_from_args("Control an arm by moving a phone running Mobile IO (AR)", "ex_AR_kit.cfg.yaml")
 
 user_data = example_config.user_data
 if user_data is None:

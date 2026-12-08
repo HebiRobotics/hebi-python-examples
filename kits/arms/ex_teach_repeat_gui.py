@@ -12,6 +12,7 @@ from tkinter import *  # Tkinter is the built in PYTHON Animation Program
 from time import sleep
 from hebi import arm as arm_api
 from hebi.util import create_mobile_io
+from hebi_util import load_config_from_args
 
 
 class DataStruct:
@@ -118,6 +119,9 @@ def run(width, height):
 
 
 if __name__ == "__main__":
+    # An arm config that declares its gripper, e.g. A-2085-06G.cfg.yaml
+    cfg = load_config_from_args("Teach an arm and gripper waypoints from a desktop GUI, then play them back", "A-2085-06G.cfg.yaml")
+
     lookup = hebi.Lookup()
     # Give the Lookup process 2 seconds to discover modules
     sleep(2)
@@ -128,17 +132,12 @@ if __name__ == "__main__":
         print(f'{entry.family} | {entry.name}')
 
     # Arm Setup
-    arm_family = "Rosie"  # Change this if your modules are on a different family name
-    module_names = ['J1_base', 'J2_shoulder', 'J3_elbow', 'J4_wrist1', 'J5_wrist2', 'J6_wrist3']
-    hrdf_file = "hrdf/A-2085-06G.hrdf"
-    gains_file = "gains/A-2085-06.xml"  # make sure this file in the same folder as this program
-
-    arm = arm_api.create([arm_family], names=module_names, hrdf_file=hrdf_file)
-    arm.load_gains(gains_file)
+    arm = arm_api.create_from_config(cfg, lookup)
 
     # Add the gripper
-    gripper_family = arm_family
-    gripper_name = 'gripperSpool'
+    user_data = cfg.user_data or {}
+    gripper_family = user_data.get('gripper_family', cfg.families[0])
+    gripper_name = user_data.get('gripper_name', 'gripperSpool')
 
     gripper_group = lookup.get_group_from_names([gripper_family], [gripper_name])
     while gripper_group is None:
@@ -146,8 +145,8 @@ if __name__ == "__main__":
         sleep(1)
         gripper_group = lookup.get_group_from_names([gripper_family], [gripper_name])
 
-    gripper = arm_api.Gripper(gripper_group, -5, 1)
-    gripper.load_gains("gains/gripper_spool_gains.xml")
+    gripper = arm_api.Gripper(gripper_group, user_data.get('gripper_close_effort', -5), user_data.get('gripper_open_effort', 1))
+    gripper.load_gains(cfg.gains['gripper'])
     arm.set_end_effector(gripper)
 
     # Create mobileIO object

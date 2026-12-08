@@ -1,0 +1,11 @@
+# HEBI Robot Config file
+# See https://github.com/HebiRobotics/robot-config/blob/main/README.adoc
+
+# Four-wheel Wheelie base (ex_wheelie_control.py)
+version: 1.0
+families: ["HEBI"]
+names: ["W1_front-left", "W2_front-right", "W3_rear-left", "W4_rear-right"]
+
+user_data:
+  controller_family: "HEBI"
+  controller_name: "mobileIO"
