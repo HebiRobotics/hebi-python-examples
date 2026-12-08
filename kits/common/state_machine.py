@@ -435,6 +435,26 @@ class Controller(Generic[M, I]):
 # ----------------------------------------------------------------------
 
 
+T = TypeVar("T")
+
+
+def wait_for(find: Callable[[], T | None], what: str, *, attempts: int | None = None, period: float = 1.0) -> T | None:
+    """Call ``find`` until it returns something other than ``None``, and return that.
+
+    Prints "Looking for <what>..." and waits ``period`` seconds between tries.
+
+    :param attempts: Return ``None`` after this many tries. ``None`` tries forever.
+    """
+    tries = 0
+    while (found := find()) is None:
+        tries += 1
+        if attempts is not None and tries >= attempts:
+            return None
+        print(f"Looking for {what}...")
+        time.sleep(period)
+    return found
+
+
 def wait_for_group(
     lookup: Lookup,
     families: str | Sequence[str],
@@ -449,11 +469,14 @@ def wait_for_group(
     """
     if isinstance(families, str):
         families = [families]
-    tries = 0
-    while (group := lookup.get_group_from_names(list(families), list(names), timeout_ms=timeout_ms)) is None:
-        tries += 1
-        modules = ", ".join(f"{families[0] if len(families) == 1 else families[i]}/{n}" for i, n in enumerate(names))
-        if attempts is not None and tries >= attempts:
-            raise RuntimeError(f"Could not find modules: {modules}")
-        print(f"Looking for modules: {modules}")
+    modules = ", ".join(f"{families[0] if len(families) == 1 else families[i]}/{n}" for i, n in enumerate(names))
+    # The lookup itself waits up to timeout_ms
+    group = wait_for(
+        lambda: lookup.get_group_from_names(list(families), list(names), timeout_ms=timeout_ms),
+        f"modules {modules}",
+        attempts=attempts,
+        period=0.0,
+    )
+    if group is None:
+        raise RuntimeError(f"Could not find modules: {modules}")
     return group
