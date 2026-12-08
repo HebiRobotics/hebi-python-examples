@@ -89,11 +89,35 @@ class ControllerState(Generic[C]):
     def on_enter(self, from_state: ControllerState[C] | None, **kwargs) -> None: ...
 
     def update(self, t_now: float, **kwargs) -> ControllerState[C] | None:
-        """Run one control tick. Return the next state to transition to, or ``None`` to stay."""
-        return None
+        """Run one control tick. Return the next state to transition to, or ``None`` to stay.
+
+        By default, returns the state ``receive_inputs`` requested, if any (:meth:`take_request`).
+        """
+        return self.take_request()
 
     def receive_inputs(self, t_now: float, inputs: Any, **kwargs) -> None:
-        """Record one input sample. Never transitions: store a request on ``self`` for ``update()`` to act on."""
+        """Record one input sample. Never transitions: :meth:`request` a state for ``update()`` to return."""
+
+    # Requests from receive_inputs, for update(). Not a dataclass field: set per instance by request().
+    _requested = None
+
+    def request(self, state: ControllerState[Any]) -> None:
+        """Ask for a transition to ``state``, from ``receive_inputs``. The next ``update`` returns it.
+
+        The first request stands until ``update`` takes it; later ones are ignored.
+        """
+        if self._requested is None:
+            self._requested = state
+
+    @property
+    def has_request(self) -> bool:
+        """Whether a requested state is waiting for ``update``."""
+        return self._requested is not None
+
+    def take_request(self) -> ControllerState[Any] | None:
+        """The requested state, or ``None``, and clear it. ``update`` returns it to transition."""
+        requested, self._requested = self._requested, None
+        return requested
 
     def on_exit(self, to_state: ControllerState[C], **kwargs) -> None: ...
 
@@ -137,6 +161,38 @@ class DisconnectedState(ControllerState["Controller[Any, Any]"]):
         return None
 
 
+@dataclass(eq=False)
+class ReadyStartupState(ControllerState["Controller[Any, Any]"]):
+    """A starting state that goes straight to the controller's ``ready_state``.
+
+    Never move on startup: the robot may be in an unusual pose after a crash.
+    """
+
+    def update(self, t_now, **kwargs):
+        return self.controller.ready_state(self.controller)
+
+
+@dataclass(eq=False)
+class CancelGoalFaultState(ControllerState["Controller[Any, Any]"]):
+    """A fault state that drops the manager's goal.
+
+    M-stopped modules ignore commands, and a target held through the M-stop
+    would be driven to on release. Recovery resumes into a state that holds
+    from current feedback.
+    """
+
+    def on_enter(self, from_state, **kwargs):
+        self.controller.manager.cancel_goal()
+
+
+@dataclass(eq=False)
+class HoldExitState(ControllerState["Controller[Any, Any]"]):
+    """An exit state that holds the manager where it is."""
+
+    def on_enter(self, from_state, **kwargs):
+        self.controller.hold_position()
+
+
 if TYPE_CHECKING:
     TransitionHandler: TypeAlias = "Callable[[Controller[Any, Any], ControllerState[Any]], None]"
     UpdateHandler: TypeAlias = "Callable[[Controller[Any, Any], ControllerState[Any]], None]"
@@ -161,6 +217,10 @@ class Controller(Generic[M, I]):
         control loop always latch. Fault states should drop motion targets
         (e.g. ``cancel_goal()``) rather than hold: modules ignore commands while
         M-stopped, and a stale target would be driven to on release.
+    :param ready_state: State class the controller is ready in (an idle or
+        teleop state): what :class:`ReadyStartupState` goes to, and what a
+        state resumes into after a disconnect or M-stop unless it names its
+        own ``resume_state``. ``None`` resumes into ``starting_state``.
     :param name: Prefix for log messages, e.g. ``"Base"`` -> ``"[Base] ..."``.
     """
 
@@ -174,12 +234,14 @@ class Controller(Generic[M, I]):
         *,
         input_timeout: float | None = 1.0,
         fault_recovery: bool = True,
+        ready_state: type[ControllerState[Any]] | None = None,
         name: str = "",
     ):
         self.manager = manager
         self.starting_state = starting_state
         self.fault_state = fault_state
         self.exit_state = exit_state
+        self.ready_state = ready_state
         self.disconnected_state = disconnected_state
         self.input_timeout = input_timeout
         self.fault_recovery = fault_recovery
@@ -316,10 +378,13 @@ class Controller(Generic[M, I]):
         """State to move to after a disconnect or a recovered fault.
 
         Asks ``prev_state.resume_state()`` first. If that returns ``None`` (or
-        there is no previous state), restarts from ``starting_state``.
+        there is no previous state), goes to ``ready_state``, or restarts from
+        ``starting_state`` without one.
         """
         if prev_state is not None and (state := prev_state.resume_state()) is not None:
             return state
+        if self.ready_state is not None:
+            return self.ready_state(self)
         return self.starting_state(self)
 
     def on_disconnect(self) -> None:
