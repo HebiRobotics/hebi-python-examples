@@ -231,41 +231,106 @@ def test_arm_led_colors_are_the_same_in_every_demo():
 # ---------------------------------------------------------------- joystick_control_sm
 
 
-def test_joystick_teleop_sets_goal(imitation, lookup):
-    """A1: teleop goals are built with add_waypoint(position=...) and no `t`, which raises on hebi >= 2.16.1."""
-    from kits.arms.joystick_control_sm import ArmControlState, ArmJoystickControl, ArmJoystickInputs
+def test_joystick_jog_sets_goal(imitation, lookup, started):
+    """add_waypoint(position=...) without `t` raised on hebi >= 2.16.1; joint_target aliased the feedback buffer."""
+    from kits.arms import joystick_control_sm as js
 
-    arm, _ = imitated_arm(imitation, lookup, ARMS_CONFIG / "A-2580-06.cfg.yaml")
-    ctrl = ArmJoystickControl(arm, HOME, homing_time=0.3)
-    idle = ArmJoystickInputs(False, [0, 0, 0], [0, 0, 0], False)
+    arm, cfg = imitated_arm(imitation, lookup, ARMS_CONFIG / "A-2580-06.cfg.yaml")
+    ctrl = started(js.ArmJoystickController.from_config(arm, cfg))
+    assert wait_for(ctrl, js.JoystickTeleopState, feed=js.ArmJoystickInputs.idle)
+    target = ctrl.state.joint_target
+    assert not np.shares_memory(target, arm.last_feedback.position_command) and not np.any(np.isnan(target))
 
-    def step(t):
-        ctrl.update(t, idle)
-        ctrl.send()
-
-    assert run_until(lambda: ctrl.state is ArmControlState.TELEOP, step), ctrl.state
-    ctrl.update(time.time(), ArmJoystickInputs(False, [0.02, 0, 0], [0, 0, 0], False))
+    ctrl.receive_inputs(js.ArmJoystickInputs(home=False, delta_xyz=[0.02, 0, 0], delta_rot_xyz=[0, 0, 0]))
     assert arm.trajectory is not None
 
 
-def test_joystick_joint_target_is_a_copy(imitation, lookup):
-    """A2: joint_target must not alias the feedback buffer (it's modified in place for the shoulder flip)."""
-    from kits.arms.joystick_control_sm import ArmControlState, ArmJoystickControl, ArmJoystickInputs
+def test_joystick_disconnect_holds_position(imitation, lookup, started):
+    """On Mobile IO disconnect the arm was sent to its home pose in 0.1 s."""
+    from kits.arms import joystick_control_sm as js
+    from kits.common.state_machine import DisconnectedState
 
-    arm, _ = imitated_arm(imitation, lookup, ARMS_CONFIG / "A-2580-06.cfg.yaml")
-    arm.update()
-    ctrl = ArmJoystickControl(arm, HOME, homing_time=0.3)
-    assert not np.shares_memory(ctrl.joint_target, arm.last_feedback.position_command)
-    assert not np.any(np.isnan(ctrl.joint_target))
+    arm, cfg = imitated_arm(imitation, lookup, ARMS_CONFIG / "A-2580-06.cfg.yaml")
+    ctrl = started(js.ArmJoystickController.from_config(arm, cfg))
+    assert wait_for(ctrl, js.JoystickTeleopState, feed=js.ArmJoystickInputs.idle)
+    ctrl.receive_inputs(js.ArmJoystickInputs(home=False, delta_xyz=[0.05, 0, 0], delta_rot_xyz=[0, 0, 0]))
+    assert wait_for(ctrl, DisconnectedState, timeout_s=3)
+    traj = arm.trajectory
+    assert np.allclose(traj.get_state(traj.end_time)[1], 0.0)
+    assert not np.allclose(traj.get_state(traj.end_time)[0], ctrl.arm_home, atol=1e-3), "moved to home on disconnect"
 
-    idle = ArmJoystickInputs(False, [0, 0, 0], [0, 0, 0], False)
 
-    def step(t):
-        ctrl.update(t, idle)
-        ctrl.send()
+def test_joystick_idle_input_leaves_the_gripper_and_a_press_toggles_it():
+    from kits.arms import joystick_control_sm as js
 
-    assert run_until(lambda: ctrl.state is ArmControlState.TELEOP, step)
-    assert not np.shares_memory(ctrl.joint_target, arm.last_feedback.position_command)
+    ctrl = fake_arm_controller(fake_gripper(1.0))
+    teleop = js.JoystickTeleopState(ctrl)
+    teleop.joint_target = np.zeros(6)
+    teleop.compute_target = lambda inputs: np.zeros(6) if not np.any(inputs.delta_xyz) and not np.any(inputs.delta_rot_xyz) else None
+    teleop.receive_inputs(0.0, js.ArmJoystickInputs.idle())
+    assert ctrl.gripper.state == 1.0 and teleop.update(0.0) is None
+
+    def send(**kwargs):
+        teleop.receive_inputs(0.0, js.ArmJoystickInputs(delta_xyz=[0, 0, 0], delta_rot_xyz=[0, 0, 0], **kwargs))
+        return ctrl.gripper.state
+
+    assert send(gripper_toggle=True) == 0.0
+    assert send() == 0.0, "no toggle and no wanted state leaves it alone"
+    assert send(gripper_toggle=True) == 1.0
+    # The standalone demo still sends the state it wants
+    assert send(gripper_closed=False) == 0.0
+    assert send(gripper_closed=True) == 1.0
+
+
+def test_joystick_overtorque_holds_until_home(imitation, lookup, started):
+    """The joystick arm handles the overtorque monitor like every arm: yellow and holding until home."""
+    from kits.arms import joystick_control_sm as js
+
+    arm, cfg = imitated_arm(imitation, lookup, ARMS_CONFIG / "A-2580-06.cfg.yaml")
+    check_overtorque_holds_until_cleared(
+        started,
+        js.ArmJoystickController.from_config(arm, cfg),
+        idle=js.ArmJoystickInputs.idle,
+        busy=lambda: js.ArmJoystickInputs(delta_xyz=[0.05, 0, 0], delta_rot_xyz=[0, 0, 0]),  # jogging
+        clear=lambda: js.ArmJoystickInputs(home=True, delta_xyz=[0, 0, 0], delta_rot_xyz=[0, 0, 0]),
+    )
+
+
+def test_mobile_io_joystick_device(fake_mobile_io):
+    import json
+
+    from kits.arms.arm_controller import CLEAR_FAULT_LABEL, ArmOvertorqueState, show_clear_fault
+    from kits.arms.joystick_control_sm import LAYOUT_FILE, QUIT_BUTTON, parse_mobile_feedback
+    from kits.common.mobile_io import MobileIODevice, compose_layout
+
+    device = MobileIODevice(fake_mobile_io, LAYOUT_FILE, parse_mobile_feedback, quit_button=QUIT_BUTTON)
+    sent = []
+    fake_mobile_io.send_layout = lambda *, layout: sent.append(layout) or True
+
+    handlers = []
+    show_clear_fault(device, SimpleNamespace(add_transition_handler=handlers.append))
+    device.start()
+    widgets = json.loads(LAYOUT_FILE.read_text(encoding="utf-8"))
+    assert sent == [compose_layout(widgets, "", "transparent")], "start() sends the layout file"
+    assert not [c for c in fake_mobile_io.calls if c[0] in ("resetUI", "set_button_label", "set_button_mode", "set_axis_label", "set_snap")]
+    channels = {c for w in widgets for c in w["channels"]}
+    assert {"b1", "b4", "b6", "b7", "b8", "a1", "a2", "a3", "a7", "a8", "text1"} <= channels, (
+        "the layout has every control the parser reads"
+    )
+
+    fake_mobile_io.axes[8] = 1.0
+    fake_mobile_io.press(b7=1)
+    inputs = device.poll()
+    assert inputs.delta_xyz[0] > 0 and inputs.gripper_closed and not device.quit_requested
+
+    handlers[0](None, object.__new__(ArmOvertorqueState))
+    device.flush()
+    assert fake_mobile_io.calls[-1][0] == "set_button_label" and fake_mobile_io.calls[-1][1][:2] == (1, CLEAR_FAULT_LABEL)
+
+    fake_mobile_io.press(b4=1)
+    assert device.poll() is None and device.quit_requested
+    device.close()
+    assert ("add_text", ("Demo stopped.",)) in fake_mobile_io.calls[-2:], "close() says the demo stopped"
 
 
 # ---------------------------------------------------------------- ar_control_sm

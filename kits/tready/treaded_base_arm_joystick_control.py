@@ -9,7 +9,7 @@ from pathlib import Path
 import hebi
 import numpy as np
 
-from kits.arms.joystick_control_sm import (
+from kits.arms.joystick_control_sm_legacy import (
     ArmJoystickControl,
     ArmJoystickInputs,
 )
