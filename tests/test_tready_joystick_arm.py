@@ -185,7 +185,7 @@ def fake_ar_arm(targets, goals):
 
 @pytest.mark.parametrize("use_gripper", [True, False])
 def test_joystick_arm_held_input_keeps_the_arm_where_it_is(use_gripper):
-    from kits.arms.joystick_control_sm import ArmControlState, ArmJoystickControl, ArmJoystickInputs
+    from kits.arms.joystick_control_sm_legacy import ArmControlState, ArmJoystickControl, ArmJoystickInputs
 
     targets, goals = [], []
     arm = fake_ar_arm(targets, goals)
