@@ -271,25 +271,100 @@ def test_joystick_joint_target_is_a_copy(imitation, lookup):
 # ---------------------------------------------------------------- ar_control_sm
 
 
-def test_ar_teleop_home_button_homes(imitation, lookup):
-    """A3: the home button is ignored while tracking (TELEOP)."""
-    from kits.arms.ar_control_sm import ArmControlState, ArmMobileIOControl, ArmMobileIOInputs
+def test_ar_teleop_home_button_homes(imitation, lookup, started):
+    """The home button was ignored while tracking (Teleop)."""
+    from kits.arms import pose_teleop as pt
+    from kits.arms.arm_controller import ArmHomingState
 
-    arm, _ = imitated_arm(imitation, lookup, ARMS_CONFIG / "A-2580-06.cfg.yaml")
-    ctrl = ArmMobileIOControl(arm, None, homing_time=0.3)
+    arm, cfg = imitated_arm(imitation, lookup, ARMS_CONFIG / "A-2580-06.cfg.yaml")
+    ctrl = started(pt.PoseTeleopController.from_config(arm, cfg, mapping=pt.device_frame_mapping))
 
     def inputs(**kw):
-        return ArmMobileIOInputs(phone_pos=np.zeros(3), phone_rot=np.eye(3), **kw)
+        return pt.PoseInputs(xyz=np.zeros(3), rot=np.eye(3), **kw)
 
-    def step(t):
-        ctrl.update(t, inputs())
-        ctrl.send()
+    assert wait_for(ctrl, pt.PoseIdleState, feed=inputs)
+    ctrl.receive_inputs(inputs())  # Idle starts tracking once it has seen active off
+    # An input only records a request; the transition happens on the next control tick.
+    assert wait_for(ctrl, pt.PoseTeleopState, feed=lambda: inputs(active=True))
+    assert wait_for(ctrl, ArmHomingState, feed=lambda: inputs(active=True, home=True))
 
-    assert run_until(lambda: ctrl.state is ArmControlState.IDLE, step), ctrl.state
-    ctrl.update(time.time(), inputs(lock_toggle=True, locked=False))
-    assert ctrl.state is ArmControlState.TELEOP
-    ctrl.update(time.time(), inputs(locked=False, home=True))
-    assert ctrl.state is ArmControlState.HOMING
+
+def test_ar_overtorque_holds_until_home(imitation, lookup, started):
+    """Every pose teleop arm handles the overtorque monitor: yellow and holding until home (or clear_fault)."""
+    from kits.arms import pose_teleop as pt
+
+    def inputs(**kw):
+        return pt.PoseInputs(xyz=np.zeros(3), rot=np.eye(3), **kw)
+
+    arm, cfg = imitated_arm(imitation, lookup, ARMS_CONFIG / "A-2580-06.cfg.yaml")
+    check_overtorque_holds_until_cleared(
+        started,
+        pt.PoseTeleopController.from_config(arm, cfg, mapping=pt.device_frame_mapping),
+        idle=inputs,
+        busy=lambda: inputs(active=True),  # unlocked
+        clear=lambda: inputs(home=True),
+    )
+
+
+def write_wtf(path: Path, positions, t=0.2):
+    waypoints = ",\n".join(f'{{t: {t}, positions: [{", ".join(map(str, p))}], type: "Stop"}}' for p in positions)
+    path.write_text(f'{{version: "0.0", num_joints: {len(positions[0])}, waypoints: [\n{waypoints}\n]}}')
+    return path
+
+
+def test_playback_file_loads_relative_to_the_arm_config(tmp_path):
+    from kits.arms import pose_teleop as pt
+
+    def cfg(**user_data):
+        return SimpleNamespace(config_location=str(tmp_path), user_data=user_data)
+
+    assert pt.load_playback_goal(cfg(), 6) is None, "no playback_file: no playback"
+    write_wtf(tmp_path / "loop.wtf", [HOME, [0.5, *HOME[1:]]])
+    goal = pt.load_playback_goal(cfg(playback_file="loop.wtf"), 6)
+    assert goal.waypoint_count == 2 and np.allclose(pt._first_position(goal), HOME)
+    with pytest.raises(ValueError, match="6 joints, the arm has 5"):
+        pt.load_playback_goal(cfg(playback_file="loop.wtf"), 5)
+
+    example = SimpleNamespace(config_location=str(ARMS_CONFIG), user_data={"playback_file": "A-2580-06G.playback_example.wtf"})
+    assert np.allclose(pt._first_position(pt.load_playback_goal(example, 6)), HOME), "example starts at home"
+
+
+def test_playback_loops_the_file_until_the_input_turns_off(imitation, lookup, started, tmp_path, monkeypatch):
+    from kits.arms import pose_teleop as pt
+    from kits.arms.arm_controller import ArmHomingState
+
+    arm, cfg = imitated_arm(imitation, lookup, ARMS_CONFIG / "A-2580-06.cfg.yaml")
+    cfg.user_data["playback_file"] = str(write_wtf(tmp_path / "loop.wtf", [HOME, [0.3, *HOME[1:]], HOME]))
+    ctrl = pt.PoseTeleopController.from_config(arm, cfg, mapping=pt.device_frame_mapping, homing_time=0.2)
+    goals = []
+    set_goal = hebi.arm.Arm.set_goal
+    monkeypatch.setattr(hebi.arm.Arm, "set_goal", lambda self, goal: (goals.append(goal), set_goal(self, goal))[1])
+    started(ctrl)
+
+    def inputs(**kw):
+        return pt.PoseInputs(xyz=np.zeros(3), rot=np.eye(3), **kw)
+
+    assert wait_for(ctrl, pt.PoseIdleState, feed=inputs)
+    assert wait_for(ctrl, pt.PosePlaybackState, feed=lambda: inputs(playback=True))
+    # Approach the first waypoint, then replay the file from the top each time it finishes
+    assert run_until(lambda: goals.count(ctrl.playback_goal) >= 2, lambda t: (ctrl.receive_inputs(inputs(playback=True)), time.sleep(0.02)))
+    assert wait_for(ctrl, pt.PoseIdleState, feed=inputs), "playback off: back to Idle"
+
+    assert wait_for(ctrl, pt.PosePlaybackState, feed=lambda: inputs(playback=True))
+    assert wait_for(ctrl, ArmHomingState, feed=lambda: inputs(playback=True, home=True))
+
+
+def test_playback_input_is_ignored_without_a_playback_file(imitation, lookup, started):
+    from kits.arms import pose_teleop as pt
+
+    arm, cfg = imitated_arm(imitation, lookup, ARMS_CONFIG / "A-2580-06.cfg.yaml")
+    ctrl = started(pt.PoseTeleopController.from_config(arm, cfg, mapping=pt.device_frame_mapping))
+
+    def inputs(**kw):
+        return pt.PoseInputs(xyz=np.zeros(3), rot=np.eye(3), **kw)
+
+    assert wait_for(ctrl, pt.PoseIdleState, feed=inputs)
+    assert not wait_for(ctrl, pt.PosePlaybackState, timeout_s=0.5, feed=lambda: inputs(playback=True))
 
 
 def test_ar_main_parser_buttons(fake_mobile_io):
@@ -297,14 +372,109 @@ def test_ar_main_parser_buttons(fake_mobile_io):
     from kits.arms.ar_control_sm import parse_mobile_feedback
 
     fake_mobile_io.press(b5=1)  # unlock (toggle on)
-    _, inputs = parse_mobile_feedback(fake_mobile_io)
-    assert inputs.lock_toggle and not inputs.locked
+    inputs = parse_mobile_feedback(fake_mobile_io)
+    assert inputs.active
     assert not inputs.gripper_closed
 
     fake_mobile_io.press(b5=1, b7=1)  # still unlocked, close gripper
-    _, inputs = parse_mobile_feedback(fake_mobile_io)
-    assert not inputs.lock_toggle and not inputs.locked
+    inputs = parse_mobile_feedback(fake_mobile_io)
+    assert inputs.active
     assert inputs.gripper_closed
+
+    fake_mobile_io.press(b5=0)  # lock
+    inputs = parse_mobile_feedback(fake_mobile_io)
+    assert not inputs.active
+
+
+def test_ar_invalid_phone_orientation_is_nan(fake_mobile_io):
+    """An invalid orientation must hold the arm (NaN pose is skipped), not track a made-up identity pose."""
+    from kits.arms.ar_control_sm import parse_mobile_feedback
+
+    fake_mobile_io.orientation = [0.0, 0.0, 0.0, 0.0]  # zero-norm quaternion: not a rotation
+    assert np.all(np.isnan(parse_mobile_feedback(fake_mobile_io).rot))
+
+
+def test_mobile_io_pose_device(fake_mobile_io):
+    import json
+
+    from kits.arms.ar_control_sm import LAYOUT_FILE, mobile_io_pose_device
+    from kits.arms.arm_controller import CLEAR_FAULT_LABEL, ArmOvertorqueState
+    from kits.common.input_device import InputDevice
+    from kits.common.mobile_io import compose_layout
+
+    handlers = []
+    controller = SimpleNamespace(add_transition_handler=handlers.append)
+    device = mobile_io_pose_device(fake_mobile_io, controller)
+    assert isinstance(device, InputDevice)
+    sent = []
+    fake_mobile_io.send_layout = lambda *, layout: sent.append(layout) or True
+
+    device.attach(controller)
+    device.start()
+    widgets = json.loads(LAYOUT_FILE.read_text(encoding="utf-8"))
+    assert sent == [compose_layout(widgets, "", "transparent")], "start() sends the layout file"
+    assert not [c for c in fake_mobile_io.calls if c[0] in ("resetUI", "set_button_label", "set_button_mode")]
+    modes = {w["channels"][0]: w["parameters"].get("mode") for w in widgets}
+    assert modes == {"b1": "momentary", "b5": "toggle", "b7": "toggle", "b8": "momentary", "text1": None}
+
+    fake_mobile_io.press(b5=1)
+    inputs = device.poll()
+    assert inputs.active and not device.quit_requested
+
+    for handler in handlers:
+        handler(None, object.__new__(ArmOvertorqueState))
+    device.flush()
+    assert fake_mobile_io.calls[-1][0] == "set_button_label" and fake_mobile_io.calls[-1][1][:2] == (1, CLEAR_FAULT_LABEL)
+
+    fake_mobile_io.press(b8=1)
+    assert device.poll() is None and device.quit_requested
+    device.close()
+    assert ("add_text", ("Demo stopped.",)) in fake_mobile_io.calls[-2:], "close() says the demo stopped"
+
+
+def test_ar_idle_input_stops_an_arm_that_is_tracking():
+    """The idle input is a placeholder pose: a tracking arm would follow it. It must stop tracking."""
+    from kits.arms import pose_teleop as pt
+
+    ctrl = fake_arm_controller(fake_gripper(1.0))
+    teleop = pt.PoseTeleopState(ctrl)
+    targets = []
+    teleop.compute_target = lambda inputs: targets.append(inputs)
+    for _ in range(3):
+        teleop.receive_inputs(0.0, pt.PoseInputs.idle())
+    assert isinstance(teleop.update(0.0), pt.PoseIdleState)
+    assert targets == [] and ctrl.moves == [], "no new target"
+    assert ctrl.gripper.state == 1.0, "the gripper is left alone"
+
+    idle = pt.PoseIdleState(ctrl)
+    idle.receive_inputs(0.0, pt.PoseInputs.idle())
+    assert idle.update(0.0) is None, "and it doesn't start again"
+
+
+def test_idle_starts_tracking_only_once_active_has_been_seen_off():
+    """A button held through startup, homing or a dropout mustn't start tracking: Idle waits for it to be let go."""
+    from kits.arms import pose_teleop as pt
+
+    def fk(position, xyz_out, orientation_out):
+        xyz_out[:] = 0.0
+        orientation_out[:] = np.eye(3)
+
+    ctrl = fake_arm_controller(fake_gripper(0.0))
+    ctrl.arm = SimpleNamespace(FK=fk)
+    ctrl.current_position = lambda: np.zeros(6)
+
+    def feed(idle, active):
+        idle.receive_inputs(0.0, pt.PoseInputs(xyz=np.zeros(3), rot=np.eye(3), active=active))
+        return idle.update(0.0)
+
+    idle = pt.PoseIdleState(ctrl)
+    assert feed(idle, True) is None and feed(idle, True) is None, "held on entry: no tracking"
+    assert feed(idle, False) is None
+    assert isinstance(feed(idle, True), pt.PoseTeleopState), "pressed again: track"
+
+    idle = pt.PoseIdleState(ctrl)
+    assert feed(idle, False) is None
+    assert isinstance(feed(idle, True), pt.PoseTeleopState)
 
 
 # ---------------------------------------------------------------- ex_leader_follower

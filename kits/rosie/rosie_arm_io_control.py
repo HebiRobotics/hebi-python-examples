@@ -1,24 +1,23 @@
-import sys
-from time import time, sleep
-import os
 import datetime
+import os
+import sys
+import typing
 import warnings
-
-import numpy as np
-from scipy.spatial.transform import Rotation as R
+from time import sleep, time
 
 import hebi
+import numpy as np
 from hebi.util import create_mobile_io
+from scipy.spatial.transform import Rotation as R
 
-from kits.arms.ar_control_sm import (
-    ArmMobileIOControl,
+from kits.arms.ar_control_sm_legacy import (
     ArmControlState,
+    ArmMobileIOControl,
     ArmMobileIOInputs,
 )
-from ..bases.omni_base import ChassisVelocity, OmniBase
-from .rosie_utils import set_mobile_io_instructions, setup_base, setup_arm
 
-import typing
+from ..bases.omni_base import ChassisVelocity, OmniBase
+from .rosie_utils import set_mobile_io_instructions, setup_arm, setup_base
 
 if typing.TYPE_CHECKING:
     from hebi._internal.mobile_io import MobileIO

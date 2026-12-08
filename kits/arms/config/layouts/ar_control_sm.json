@@ -5,49 +5,82 @@
             "b1"
         ],
         "type": "button",
-        "x": -0.5,
-        "y": -0.73,
+        "x": -0.94,
+        "y": -0.92,
         "width": 0.15,
         "height": 0.15,
         "parameters": {
             "text": [
-                "Home"
+                "⟲"
             ],
-            "mode": 0
+            "mode": "momentary"
         }
     },
     {
-        "id": "b2",
+        "id": "b5",
         "channels": [
-            "b2"
+            "b5"
         ],
         "type": "button",
-        "x": 0,
-        "y": -0.73,
+        "x": 0.55,
+        "y": -0.92,
         "width": 0.15,
         "height": 0.15,
         "parameters": {
             "text": [
-                "Arm Control"
+                "lock"
             ],
-            "mode": 0
+            "mode": "toggle"
         }
     },
     {
-        "id": "b3",
+        "id": "b7",
         "channels": [
-            "b3"
+            "b7"
         ],
         "type": "button",
-        "x": 0.5,
-        "y": -0.73,
+        "x": 0.55,
+        "y": -0.5,
         "width": 0.15,
         "height": 0.15,
         "parameters": {
             "text": [
-                "Gripper"
+                "grip"
             ],
-            "mode": 0
+            "mode": "toggle"
+        }
+    },
+    {
+        "id": "b8",
+        "channels": [
+            "b8"
+        ],
+        "type": "button",
+        "x": 0.94,
+        "y": -0.5,
+        "width": 0.15,
+        "height": 0.15,
+        "parameters": {
+            "text": [
+                "❌"
+            ],
+            "mode": "momentary"
+        }
+    },
+    {
+        "id": "textbox",
+        "channels": [
+            "text1"
+        ],
+        "type": "text display",
+        "x": 0.0,
+        "y": -0.9,
+        "width": 0.28,
+        "height": 0.5,
+        "parameters": {
+            "text": [
+                ""
+            ]
         }
     }
 ]

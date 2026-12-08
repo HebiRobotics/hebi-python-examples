@@ -7,7 +7,7 @@ from tready_support import fake_ar_arm, fake_gripper
 def test_ar_arm_held_input_does_not_move_an_arm_that_is_tracking():
     """The AR demo's idle input didn't lock the arm: in teleop it tracked the placeholder phone pose. It was sent
     whenever a layout was unconfirmed."""
-    from kits.arms.ar_control_sm import ArmControlState, ArmMobileIOControl, ArmMobileIOInputs
+    from kits.arms.ar_control_sm_legacy import ArmControlState, ArmMobileIOControl, ArmMobileIOInputs
 
     targets, goals = [], []
     gripper = fake_gripper(1.0)
