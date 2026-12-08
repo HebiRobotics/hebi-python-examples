@@ -143,3 +143,13 @@ class FakeMobileIO:
 @pytest.fixture
 def fake_mobile_io():
     return FakeMobileIO()
+
+
+# Fixtures shared by the Tready test files
+
+
+@pytest.fixture
+def demo(monkeypatch, tmp_path):
+    from tready_support import ArmDemo
+
+    return ArmDemo(monkeypatch, tmp_path)
