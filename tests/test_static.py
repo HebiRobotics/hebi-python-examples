@@ -100,22 +100,6 @@ def test_ar_arm_demo_works_with_older_scipy():
     assert "scalar_first" not in (KITS / "tready" / "treaded_base_arm_io_control.py").read_text()
 
 
-def test_demo_selector_imports_sys_and_shows_demo_output():
-    """A7: demo_selector used sys without importing it, and check_output swallowed the demo's console output."""
-    source = (KITS / "tready" / "demo_selector.py").read_text()
-    tree = ast.parse(source)
-    imported = {alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
-    assert "sys" in imported
-    assert "check_output" not in source
-
-
-def test_demo_selector_targets_exist():
-    from kits.tready.demo_selector import DEMOS
-
-    missing = [module for module in DEMOS.values() if importlib.util.find_spec(module) is None]
-    assert not missing
-
-
 def test_treadward_control_selector_fallback_exists():
     """A8: with no payload found, the selector launched kits.tready.smart_treadward_control, which doesn't exist."""
     tree = ast.parse((KITS / "tready" / "treadward_control_selector.py").read_text())

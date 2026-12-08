@@ -109,7 +109,7 @@ def test_gripper_ring_shows_the_gripper_state(gripper_demo):
     assert demo.tablet.rings == [(4, 0)]
     # Not left in MobileIO's command: later sends, and other layouts, don't carry it
     demo.tablet.rings.clear()
-    demo.updater.voltage = 33.0
+    demo.device.voltage = 33.0
     demo.poll()
     demo.tap_switch()
     demo.poll()
@@ -126,7 +126,7 @@ def test_unacknowledged_gripper_ring_is_retried(gripper_demo):
     assert len(demo.tablet.rings) <= 1, "retries are rate limited"
     demo.tablet.acks_rings = True
     demo.tablet.rings.clear()
-    demo.poll(dt=demo.updater.LAYOUT_RETRY_S)
+    demo.poll(dt=demo.device.LAYOUT_RETRY_S)
     demo.poll()
     assert demo.tablet.rings == [(4, 0)]
 

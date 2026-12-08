@@ -10,13 +10,17 @@ CONFIG_DIR = REPO_ROOT / "kits" / "tready" / "config"
 
 
 def disconnected_state():
-    from kits.tready.treaded_base_core import TreadyDisconnectedState
+    from kits.tready.treaded_base_core_legacy import TreadyDisconnectedState
 
     return TreadyDisconnectedState
 
 
 def poll_updater(updater, m):
-    return updater.parse_mobile_io_feedback(m)
+    from kits.common.mobile_io import MobileIODevice
+
+    if isinstance(updater, MobileIODevice):
+        return updater.poll(0.0)
+    return updater.parse_mobile_io_feedback(m)  # the legacy updater, until the joystick arm demo is migrated
 
 
 class FakeTablet:
@@ -91,20 +95,19 @@ def copy_layout(directory, name, source):
 
 
 class ArmDemo:
-    """The demo's updater and layout configs, stepped one poll at a time on a fake clock."""
+    """The demo's device and layout configs, stepped one poll at a time on a fake clock."""
 
     def __init__(self, monkeypatch, directory, use_gripper=False):
-        from kits.arms.joystick_control_sm import ArmJoystickInputs
-        from kits.tready import mobile_io_manager as mm
-        from kits.tready.treaded_base import TreadyTeleopState
-        from kits.tready.treaded_base_arm_joystick_control import make_teleop_layout_configs
+        from kits.tready import mobile_io_manager_legacy as mm
+        from kits.tready.treaded_base_arm_joystick_control import ArmJoystickInputs, make_teleop_layout_configs
+        from kits.tready.treaded_base_legacy import TreadyTeleopState
 
         self.now = 1000.0
         monkeypatch.setattr(mm, "monotonic", lambda: self.now)
         self.tablet = FakeTablet()
         self.ARM = mm.MobileIOModes.ARM
         self.gripper = fake_gripper(0.0)  # stands in for the arm controller's, which applies each toggle
-        self.updater = mm.MobileIOUpdater(
+        self.device = mm.MobileIOUpdater(
             self.tablet.m,
             make_teleop_layout_configs(
                 copy_layout(directory, "drive.json", "TreadwardJoystickArmController.json"),
@@ -120,14 +123,14 @@ class ArmDemo:
         assert self.showing == "drive.json"
 
     def enter(self, state):
-        from kits.tready import treaded_base
+        from kits.tready import treaded_base_legacy as treaded_base
 
         cls = disconnected_state() if state == "Disconnected" else getattr(treaded_base, state)
-        self.updater.base_transition_handler(SimpleNamespace(), object.__new__(cls))
+        self.device.base_transition_handler(SimpleNamespace(), object.__new__(cls))
 
     def poll(self, dt=0.01):
         self.now += dt
-        result = poll_updater(self.updater, self.tablet.m)
+        result = poll_updater(self.device, self.tablet.m)
         if result is not None and result[1].gripper_toggle:
             self.gripper.toggle()
         self.tablet.prev = dict(self.tablet.buttons)
@@ -148,7 +151,7 @@ class ArmDemo:
 
     @property
     def showing(self):
-        return self.updater.layout_configs[self.updater.active_key].layout_path.name
+        return self.device.layout_configs[self.device.active_key].layout_path.name
 
 
 def assert_no_motion(inputs):

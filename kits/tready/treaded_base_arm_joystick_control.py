@@ -13,22 +13,22 @@ from kits.arms.joystick_control_sm import (
     ArmJoystickControl,
     ArmJoystickInputs,
 )
+from kits.common.mobile_io import wait_for_mobile_io
 
-from .mobile_io_manager import (
+from .mobile_io_manager_legacy import (
     LayoutConfig,
     MobileIOModes,
     MobileIOUpdater,
     update_drive_mode,
     update_startup_mode,
 )
-from .treaded_base import (
+from .treaded_base_core_legacy import TreadedBaseController, TreadyEStopState, TreadyExitState, TreadyInputs
+from .treaded_base_legacy import (
     TreadedBase,
     TreadyInitialState,
     TreadyStartupState,
     TreadyTeleopState,
 )
-from .treaded_base_core import TreadedBaseController, TreadyEStopState, TreadyExitState, TreadyInputs
-from .tready_utils import wait_for_mobile_io
 
 if typing.TYPE_CHECKING:
     from collections.abc import Callable

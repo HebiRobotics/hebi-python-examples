@@ -11,20 +11,20 @@ import numpy as np
 from scipy.spatial.transform import Rotation as R
 
 from kits.arms.ar_control_sm import ArmMobileIOControl, ArmMobileIOInputs
+from kits.common.mobile_io import wait_for_mobile_io
 
-from .mobile_io_manager import (
+from .mobile_io_manager_legacy import (
     MobileIOUpdater,
     update_drive_mode,
     update_startup_mode,
 )
-from .treaded_base import (
+from .treaded_base_core_legacy import TreadedBaseController, TreadyEStopState, TreadyExitState
+from .treaded_base_legacy import (
     TreadedBase,
     TreadyInitialState,
     TreadyStartupState,
     TreadyTeleopState,
 )
-from .treaded_base_core import TreadedBaseController, TreadyEStopState, TreadyExitState
-from .tready_utils import wait_for_mobile_io
 
 if typing.TYPE_CHECKING:
     from hebi._internal.mobile_io import MobileIO

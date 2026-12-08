@@ -4,6 +4,8 @@ from time import sleep, time
 
 import hebi
 
+from kits.common.mobile_io import wait_for_mobile_io
+
 from .mobile_io_manager import (
     MobileIOModes,
     MobileIOUpdater,
@@ -16,7 +18,7 @@ from .treaded_base_core import (
     TreadedBaseControl,
     TreadyInputs,
 )
-from .tready_utils import try_create_base_group, wait_for_mobile_io
+from .tready_utils import try_create_base_group
 
 
 def update_inputs(base_inputs: "TreadyInputs | None" = None):

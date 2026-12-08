@@ -8,6 +8,8 @@ from pathlib import Path
 
 import hebi
 
+from kits.common.mobile_io import wait_for_mobile_io
+
 from ..camera.camera import HebiCamera
 from ..camera.pan_tilt_mast import (
     CameraMast,
@@ -17,20 +19,19 @@ from ..camera.pan_tilt_mast import (
     MastController,
     MastInputs,
 )
-from .treaded_base import TreadedBase, TreadyInitialState, TreadyStartupState, TreadyTeleopState
-from .treaded_base_core import (
+from .treaded_base_core_legacy import (
     TreadedBaseController,
     TreadyEStopState,
     TreadyExitState,
 )
-from .tready_utils import wait_for_mobile_io
+from .treaded_base_legacy import TreadedBase, TreadyInitialState, TreadyStartupState, TreadyTeleopState
 
 if typing.TYPE_CHECKING:
     from hebi._internal.mobile_io import MobileIO
 
 
 if __name__ == "__main__":
-    from .mobile_io_manager import MobileIOUpdater, update_drive_mode, update_startup_mode
+    from .mobile_io_manager_legacy import MobileIOUpdater, update_drive_mode, update_startup_mode
 
     def update_camera_drive_mode(m: MobileIO):
         base_inputs = update_drive_mode(m)[0]
