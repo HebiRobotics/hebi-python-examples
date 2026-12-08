@@ -7,10 +7,18 @@ The controller is ticked by hand with ``ctrl.tick()``, so these tests are determ
 import threading
 import time
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 import pytest
 
-from kits.common.state_machine import Controller, ControllerState, DisconnectedState
+from kits.common.state_machine import (
+    CancelGoalFaultState,
+    Controller,
+    ControllerState,
+    DisconnectedState,
+    HoldExitState,
+    ReadyStartupState,
+)
 
 
 class FakeManager:
@@ -171,6 +179,33 @@ def test_disconnect_resumes_a_motion_state_into_its_resume_state(ctrl):
     ctrl.receive_inputs("x")
     ctrl.tick()
     assert isinstance(ctrl.state, IdleState), "interrupted motion must not restart"
+
+
+def test_startup_goes_to_the_ready_state_and_states_resume_into_it():
+    class ReadyController(TestController):
+        def __init__(self, manager):
+            Controller.__init__(self, manager, ReadyStartupState, FaultState, ExitState, ready_state=RunningState)
+            self.disconnects = 0
+
+    c = ReadyController(FakeManager())
+    c.start()
+    c.tick()
+    assert isinstance(c.state, RunningState), "ReadyStartupState goes straight to the ready state"
+
+    c.last_input_t = time.time() - 10
+    c.tick()
+    assert isinstance(c.state, DisconnectedState)
+    c.receive_inputs("x")
+    c.tick()
+    assert isinstance(c.state, RunningState), "a state without its own resume_state resumes into the ready state"
+
+
+def test_shared_fault_and_exit_states():
+    calls = []
+    c = SimpleNamespace(manager=SimpleNamespace(cancel_goal=lambda: calls.append("cancel")), hold_position=lambda: calls.append("hold"))
+    CancelGoalFaultState(c).on_enter(None)
+    HoldExitState(c).on_enter(None)
+    assert calls == ["cancel", "hold"]
 
 
 def test_input_timeout_can_be_disabled():

@@ -2,11 +2,11 @@
 
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import hebi
 import numpy as np
 import pytest
-
 from conftest import REPO_ROOT, unique_family
 
 ARMS_CONFIG = REPO_ROOT / "kits" / "arms" / "config"
@@ -29,6 +29,203 @@ def run_until(predicate, step, timeout_s=5.0):
         if predicate():
             return True
     return False
+
+
+# The arm controllers run their own control thread (Controller.start()/stop()). Imitated modules report
+# the M-stop as pressed, so tests drive it with this flag instead.
+@pytest.fixture(autouse=True)
+def no_mstop(monkeypatch):
+    monkeypatch.setattr(hebi.arm.Arm, "m_stopped", property(lambda self: getattr(self, "test_mstop", False)))
+
+
+def wait_for(ctrl, cls, timeout_s=5.0, feed=None):
+    deadline = time.time() + timeout_s
+    while time.time() < deadline and not isinstance(ctrl.state, cls):
+        if feed is not None:
+            ctrl.receive_inputs(feed())
+        time.sleep(0.02)
+    return isinstance(ctrl.state, cls)
+
+
+@pytest.fixture
+def started():
+    """Stops every controller passed to it at the end of the test."""
+    controllers = []
+
+    def start(ctrl):
+        controllers.append(ctrl)
+        ctrl.start()
+        return ctrl
+
+    yield start
+    for ctrl in controllers:
+        if ctrl.running:
+            ctrl.stop()
+
+
+def fake_gripper(state):
+    gripper = SimpleNamespace(state=state)
+    gripper.close = lambda: setattr(gripper, "state", 1.0)
+    gripper.open = lambda: setattr(gripper, "state", 0.0)
+    return gripper
+
+
+def fake_arm_controller(gripper):
+    """Just enough of an ArmController for its states' receive_inputs: the real gripper methods, recorded moves."""
+    from kits.arms.arm_controller import ArmController
+
+    moves = []
+    ctrl = SimpleNamespace(gripper=gripper, prefix="", goal_time=0.1, moves=moves, move_to=lambda target, duration: moves.append(target))
+    for name in ("set_gripper", "toggle_gripper", "apply_gripper"):
+        setattr(ctrl, name, getattr(ArmController, name).__get__(ctrl))
+    return ctrl
+
+
+class FakeOvertorqueMonitor:
+    """Stands in for the arm's OvertorqueFaultMonitorPlugin; the test trips it by setting ``faulted``."""
+
+    def __init__(self):
+        self.faulted = False
+        self.resets = 0
+
+    def is_faulted(self):
+        return self.faulted
+
+    def faulted_joint_and_torque(self):
+        return 1, 12.0
+
+    def reset(self):
+        self.faulted = False
+        self.resets += 1
+
+
+# ---------------------------------------------------------------- arm_controller
+
+
+def ready_arm_controller(arm, **kwargs):
+    """An ArmController with only the shared states, plus a ready state that holds and homes on the home input."""
+    from kits.arms import arm_controller as ac
+    from kits.common.state_machine import ControllerState
+
+    class ReadyState(ControllerState):
+        def on_enter(self, from_state, **kwargs):
+            self.controller.hold_position()
+
+        def receive_inputs(self, t_now, inputs, **kwargs):
+            self.controller.apply_gripper(inputs)
+            if inputs.home:
+                self.request(ac.ArmHomingState(self.controller))
+
+    return ac.ArmController(arm, ready_state=ReadyState, **kwargs)
+
+
+def plain_inputs(home=False, clear_fault=False):
+    """The inputs the shared arm states read, with the gripper left as it is."""
+    from kits.arms.arm_controller import ArmInputs
+
+    return ArmInputs(home=home, clear_fault=clear_fault)
+
+
+def check_overtorque_holds_until_cleared(started, ctrl, *, idle, busy, clear, while_faulted=None):
+    """The overtorque handling every arm with a ready state shares: yellow and holding until cleared, then ready.
+
+    :param idle: Returns inputs that ask for nothing.
+    :param busy: Returns inputs that would move the arm or change its state outside the fault.
+    :param clear: Returns inputs that clear the fault (home or clear_fault).
+    :param while_faulted: Called once the fault shows, for a demo's own checks.
+    """
+    from kits.arms.arm_controller import ArmOvertorqueState
+
+    ctrl.overtorque_monitor = monitor = FakeOvertorqueMonitor()
+    started(ctrl)
+
+    assert wait_for(ctrl, ctrl.ready_state, feed=idle)
+    monitor.faulted = True
+    assert wait_for(ctrl, ArmOvertorqueState, feed=idle)
+    with ctrl.arm.lock:
+        color = ctrl.arm.pending_command[0].led.color
+    assert (color.r, color.g, color.b) == (255, 255, 0), "yellow"
+    if while_faulted is not None:
+        while_faulted()
+    for _ in range(10):
+        ctrl.receive_inputs(busy())
+        time.sleep(0.02)
+    assert isinstance(ctrl.state, ArmOvertorqueState) and monitor.resets == 0
+    # Cleared into the ready state (holding), not Homing
+    assert wait_for(ctrl, ctrl.ready_state, feed=clear)
+    assert monitor.resets == 1
+
+
+def test_arm_controller_holds_on_startup_and_homes_on_input(imitation, lookup, started):
+    """Startup goes straight to the ready state without moving; Homing returns there."""
+    from kits.arms import arm_controller as ac
+
+    arm, cfg = imitated_arm(imitation, lookup, ARMS_CONFIG / "A-2580-06.cfg.yaml")
+    ctrl = started(ready_arm_controller(arm, **{**ac.homing_config(cfg), "homing_time": 0.3}))
+    assert wait_for(ctrl, ctrl.ready_state, feed=plain_inputs)
+    assert wait_for(ctrl, ac.ArmHomingState, feed=lambda: plain_inputs(home=True))
+    assert np.allclose(ctrl.arm_home, cfg.user_data["home_position"]) and ctrl.homing_time == 0.3
+    assert wait_for(ctrl, ctrl.ready_state, feed=plain_inputs)
+
+
+def test_arm_overtorque_holds_until_cleared(imitation, lookup, started):
+    """An arm with a ready state handles the overtorque monitor: yellow and holding until clear_fault (or home)."""
+    from kits.arms import arm_controller as ac
+
+    arm, cfg = imitated_arm(imitation, lookup, ARMS_CONFIG / "A-2580-06.cfg.yaml")
+    ctrl = ready_arm_controller(arm, **ac.homing_config(cfg))
+    check_overtorque_holds_until_cleared(started, ctrl, idle=plain_inputs, busy=plain_inputs, clear=lambda: plain_inputs(clear_fault=True))
+
+
+def test_arm_without_a_ready_state_ignores_the_overtorque_monitor():
+    from kits.arms.arm_controller import ArmController
+
+    monitor = FakeOvertorqueMonitor()
+    monitor.faulted = True
+    ctrl = SimpleNamespace(ready_state=None, overtorque_monitor=monitor, state=None)
+    assert ArmController.pre_update(ctrl, 0.0) is None
+    ctrl.ready_state = object
+    assert ArmController.pre_update(ctrl, 0.0) is not None
+
+
+def test_home_button_reads_clear_fault_while_overtorqued():
+    """The home button is relabelled only on entering and leaving the fault."""
+    from kits.arms import arm_controller as ac
+    from kits.common.state_machine import ReadyStartupState
+
+    sent = []
+    handlers = []
+    device = SimpleNamespace(set_button_label=lambda button, label: sent.append((button, label)))
+    ac.show_clear_fault(device, SimpleNamespace(add_transition_handler=handlers.append))
+    on_transition = handlers[0]
+
+    on_transition(None, ReadyStartupState(None))
+    assert sent == []  # still the home label: nothing to send
+
+    on_transition(None, ac.ArmOvertorqueState(None))
+    assert sent == [(1, ac.CLEAR_FAULT_LABEL)]
+
+    on_transition(None, ReadyStartupState(None))
+    on_transition(None, ac.ArmHomingState(None))
+    assert sent == [(1, ac.CLEAR_FAULT_LABEL), (1, ac.HOME_LABEL)]
+
+
+def test_arm_led_colors_are_the_same_in_every_demo():
+    """Homing is magenta, disconnected is blue, an overtorque fault is yellow, a state without a color is transparent."""
+    from kits.arms.arm_controller import ArmController, ArmHomingState, ArmOvertorqueState
+    from kits.common.state_machine import DisconnectedState, ReadyStartupState
+
+    led = SimpleNamespace(color="")
+    controller = SimpleNamespace(arm=SimpleNamespace(pending_command=SimpleNamespace(led=led)))
+
+    for state_cls, color in [
+        (ArmHomingState, "magenta"),
+        (DisconnectedState, "blue"),
+        (ArmOvertorqueState, "yellow"),
+        (ReadyStartupState, "transparent"),
+    ]:
+        ArmController._set_led_color(controller, object.__new__(state_cls))
+        assert led.color == color, state_cls.__name__
 
 
 # ---------------------------------------------------------------- joystick_control_sm
