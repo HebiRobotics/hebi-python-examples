@@ -2,20 +2,25 @@
 
 import ast
 import importlib.util
+import io
 import re
+import tokenize
 
 import hebi
-import pytest
-
 from conftest import REPO_ROOT
 
 KITS = REPO_ROOT / "kits"
 
 
+def kit_sources():
+    """Every kit .py file the checks apply to (sorted)."""
+    return sorted(KITS.rglob("*.py"))
+
+
 def test_add_waypoint_always_has_t():
     """A1: `t` is a required argument of Goal.add_waypoint in hebi-py >= 2.16.1."""
     missing = []
-    for path in sorted(KITS.rglob("*.py")):
+    for path in kit_sources():
         tree = ast.parse(path.read_text(), filename=str(path))
         for node in ast.walk(tree):
             if (
@@ -51,11 +56,43 @@ def test_arm_demos_parse_before_python_3_12():
     pattern = re.compile(r"""f(["']).*\{[^}]*\\[^}]*\}.*\1""")
     offenders = [
         f"{p.relative_to(REPO_ROOT)}:{i}"
-        for p in sorted(KITS.rglob("*.py"))
+        for p in kit_sources()
         for i, line in enumerate(p.read_text().splitlines(), 1)
         if pattern.search(line)
     ]
     assert not offenders
+
+
+def _nested_fstring_quotes(source: str) -> list[int]:
+    """Lines where a string inside an f-string reuses the f-string's quote (PEP 701, Python 3.12+)."""
+    if not hasattr(tokenize, "FSTRING_START"):  # running on < 3.12: compile() already rejects them
+        return []
+    quotes, lines = [], []
+    for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+        if tok.type in (tokenize.STRING, tokenize.FSTRING_START):
+            quote = tok.string.lstrip("rRbBuUfF")[:3]
+            quote = quote if quote in ('"""', "'''") else quote[0]
+            if quotes and quotes[-1] == quote:
+                lines.append(tok.start[0])
+            if tok.type == tokenize.FSTRING_START:
+                quotes.append(quote)
+        elif tok.type == tokenize.FSTRING_END:
+            quotes.pop()
+    return lines
+
+
+def test_kits_parse_on_python_3_11():
+    """The demos support Python 3.11+: no PEP 695 generics/type aliases, no PEP 701 f-string quote reuse."""
+    offenders = []
+    for path in kit_sources():
+        source = path.read_text()
+        rel = path.relative_to(REPO_ROOT)
+        try:
+            ast.parse(source, filename=str(path), feature_version=(3, 11))
+        except SyntaxError as e:
+            offenders.append(f"{rel}:{e.lineno}: {e.msg}")
+        offenders += [f"{rel}:{line}: f-string reuses its quote" for line in _nested_fstring_quotes(source)]
+    assert not offenders, "\n".join(offenders)
 
 
 def test_ar_arm_demo_works_with_older_scipy():
