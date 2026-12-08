@@ -10,7 +10,7 @@ import hebi
 import numpy as np
 from scipy.spatial.transform import Rotation as R
 
-from kits.arms.ar_control_sm import ArmMobileIOControl, ArmMobileIOInputs
+from kits.arms.ar_control_sm_legacy import ArmMobileIOControl, ArmMobileIOInputs
 from kits.common.mobile_io import wait_for_mobile_io
 
 from .mobile_io_manager_legacy import (

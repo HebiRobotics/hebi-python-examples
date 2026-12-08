@@ -1,0 +1,14 @@
+{
+  version: "0.0",
+  description: "EXAMPLE demo-mode loop for an A-2580-06G arm: sweeps the base left and right around the home pose. Check clearance around your arm before using it. To use it, add 'playback_file: A-2580-06G.playback_example.wtf' to the arm config's user_data (paths are relative to the arm config).",
+  hrdf_file: "hrdf/A-2580-06G.hrdf",
+  num_joints: 6,
+  waypoints: [
+    {t: 2, positions: [0.0, 1.2, 1.8, 2.2, -1.57, 0.0], type: "Stop", comment: "home"},
+    {t: 4, positions: [0.6, 1.0, 1.6, 2.0, -1.57, 0.0], type: "Stop", comment: "left, reaching out"},
+    {t: 3, positions: [0.6, 1.3, 2.0, 2.3, -1.57, 0.8], type: "Stop", comment: "left, pulled in, wrist turned"},
+    {t: 5, positions: [-0.6, 1.3, 2.0, 2.3, -1.57, -0.8], type: "Stop", comment: "right, pulled in, wrist turned"},
+    {t: 3, positions: [-0.6, 1.0, 1.6, 2.0, -1.57, 0.0], type: "Stop", comment: "right, reaching out"},
+    {t: 4, positions: [0.0, 1.2, 1.8, 2.2, -1.57, 0.0], type: "Stop", comment: "home"}
+  ]
+}

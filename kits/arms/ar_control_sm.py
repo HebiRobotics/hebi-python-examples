@@ -1,343 +1,101 @@
+"""Control an arm by moving a phone running Mobile IO (AR tracking).
+
+The state machine is shared with the haptic arm demo (``pose_teleop.py``):
+the arm holds where it is on startup and only moves on user input. Unlock
+(lock button) to start tracking the phone; lock again to stop.
+
+    python -m kits.arms.ar_control_sm A-2580-06G.cfg.yaml
+
+The phone is the device :func:`mobile_io_pose_device` builds, run by
+``kits.common.input_device.run``. Its motion is measured in the phone's
+frame at unlock (``device_frame_mapping``).
+"""
+
 from __future__ import annotations
 
-import sys
-import typing
-from dataclasses import dataclass
-from enum import Enum, auto
-from time import sleep, time
+from time import sleep
+from typing import TYPE_CHECKING
 
 import hebi
 import numpy as np
-from hebi.util import create_mobile_io
-from scipy.spatial.transform import Rotation as R
 
-if typing.TYPE_CHECKING:
-    from collections.abc import Callable
+from kits.common.config import add_config_argument, config_arg_parser, load_config
+from kits.common.input_device import run
+from kits.common.mobile_io import MobileIODevice, wait_for_mobile_io
+from kits.common.utils import rotation_from_wxyz
 
+from .arm_controller import CONFIG_DIR, create_arm, show_clear_fault
+from .pose_teleop import PoseInputs, PoseTeleopController, device_frame_mapping
+
+if TYPE_CHECKING:
     from hebi._internal.mobile_io import MobileIO
-    from hebi.arm import Arm, Gripper
     from numpy.typing import NDArray
 
 
-class ArmControlState(Enum):
-    STARTUP = auto()
-    HOMING = auto()
-    IDLE = auto()
-    TELEOP = auto()
-    DISCONNECTED = auto()
-    EXIT = auto()
+def phone_pose_inputs(
+    m: MobileIO,
+    *,
+    lock: int,
+    home: int,
+    gripper: int | None = None,
+    toggle_gripper: bool = False,
+    xyz_scaling: float | NDArray[np.float64] = 1.0,
+) -> PoseInputs:
+    """The arm inputs from the phone's AR pose and its buttons, for any layout.
 
-
-@dataclass(kw_only=True)
-class ArmMobileIOInputs:
-    phone_pos: NDArray[np.float32]
-    phone_rot: NDArray[np.float64]
-    ar_scaling: float = 1.0
-    lock_toggle: bool = False
-    locked: bool = True
-    gripper_closed: bool | None = False  # None leaves the gripper as it is
-    home: bool = False
-
-    @staticmethod
-    def idle() -> ArmMobileIOInputs:
-        """Inputs to send while the Mobile IO is connected but the arm controls mustn't be used.
-
-        The pose is a placeholder, so this must lock the arm: an unlocked arm would track it.
-        """
-        return ArmMobileIOInputs(phone_pos=np.zeros(3), phone_rot=np.eye(3), lock_toggle=True, locked=True, gripper_closed=None)
-
-
-class ArmMobileIOControl:
-    def __init__(
-        self,
-        arm: Arm,
-        gripper: Gripper | None = None,
-        homing_time=5.0,
-        traj_duration=1.0,
-        xyz_scale: NDArray[np.float64] | None = None,
-    ):
-
-        if xyz_scale is None:
-            xyz_scale = np.ones(3)
-        self.namespace = ''
-
-        self.state = ArmControlState.STARTUP
-        self.arm = arm
-        self.gripper = gripper
-
-        self.homing_time = homing_time
-        self.traj_duration = traj_duration
-        self.xyz_scale = xyz_scale
-
-        self.arm_ik_seed = np.array([0.3, 1.2, 2.2, 2.9, -1.57, 0])
-
-        home_orientation = R.from_euler('z', np.pi / 2) * R.from_euler('x', np.pi)
-        self.set_arm_home(np.array([0.5, 0.0, 0.0]), home_orientation.as_matrix())
-
-        self._transition_handlers: list[Callable[[ArmMobileIOControl, ArmControlState], None]] = []
-        self.last_cmd_t = time()
-        # Feedback buffers are empty (NaN or zeros) until the modules first answer: don't command from them
-        self.have_feedback = False
-
-    @property
-    def running(self):
-        return self.state is not self.state.EXIT
-
-    def set_arm_home(self, xyz, rot):
-        self.arm_xyz_home = xyz
-        self.arm_rot_home = rot
-        self.arm_home = self.arm.ik_target_xyz_so3(self.arm_ik_seed, xyz, rot)
-
-    def send(self):
-        self.arm.send()
-        if self.gripper:
-            self.gripper.send()
-
-    def update(self, t_now: float, arm_input: ArmMobileIOInputs | None):
-        if self.arm.update():
-            self.have_feedback = True
-
-        if self.state is self.state.EXIT:
-            return
-
-        if arm_input is None:
-            if self.state is not self.state.DISCONNECTED and t_now - self.last_cmd_t > 1.0:
-                print(self.namespace + "mobileIO timeout, disabling motion")
-                self.transition_to(t_now, self.state.DISCONNECTED)
-            return
-
-        # Reset the timeout
-        self.last_cmd_t = t_now
-        # Transition to teleop if mobileIO is reconnected
-        last_pos = self.arm.last_feedback.position_command
-        if np.any(np.isnan(last_pos)):
-            last_pos = self.arm.last_feedback.position
-        if self.state is self.state.DISCONNECTED:
-            self.last_cmd_t = t_now
-            print(self.namespace + 'Controller reconnected, demo continued.')
-            self.transition_to(t_now, self.state.IDLE)
-
-        # After startup, hold position; homing only happens on the home input
-        elif self.state is self.state.STARTUP:
-            # Command the current position so the arm doesn't float. Wait for real feedback first: holding at
-            # an empty buffer's position drives the arm somewhere else.
-            goal = self.hold_goal() if self.have_feedback else None
-            if goal is not None:
-                self.arm.set_goal(goal)
-                self.transition_to(t_now, self.state.IDLE)
-
-        # If homing is complete, transition to teleop
-        elif self.state is self.state.HOMING:
-            if self.arm.at_goal:
-                self.transition_to(t_now, self.state.IDLE)
-
-        # Idle mode
-        elif self.state is self.state.IDLE:
-            if arm_input.home:
-                self.transition_to(t_now, self.state.HOMING)
-                return
-
-            if arm_input.lock_toggle and not arm_input.locked:
-                self.phone_xyz_home = arm_input.phone_pos
-                self.phone_rot_home = arm_input.phone_rot
-                self.set_locked_pose(last_pos)
-                self.transition_to(t_now, self.state.TELEOP)
-                return
-
-        # Teleop mode
-        elif self.state is self.state.TELEOP:
-            if arm_input.lock_toggle and arm_input.locked:
-                g = hebi.arm.Goal(self.arm.size)
-                g.add_waypoint(
-                    t=0.3,
-                    position=self.arm.last_feedback.position_command,
-                    velocity=np.zeros(g.dof_count),
-                    acceleration=np.zeros(g.dof_count),
-                )
-                self.arm.set_goal(g)
-                self.transition_to(t_now, self.state.IDLE)
-                return
-
-            if (arm_goal := self.compute_arm_goal(arm_input)) is not None:
-                self.arm.set_goal(arm_goal)
-
-        if self.gripper is not None and arm_input.gripper_closed is not None:
-            gripper_closed = self.gripper.state == 1.0
-            if arm_input.gripper_closed and not gripper_closed:
-                print('Gripper Close')
-                self.gripper.close()
-            elif not arm_input.gripper_closed and gripper_closed:
-                print('Gripper Open')
-                self.gripper.open()
-
-    def transition_to(self, t_now: float, state: ArmControlState):
-        # self transitions are noop
-        if state == self.state:
-            return
-
-        if state is self.state.HOMING:
-            print(self.namespace + "TRANSITIONING TO HOMING")
-            self.arm.pending_command.led.color = "magenta"
-            self.home(self.homing_time)
-
-        elif state is self.state.IDLE:
-            print(self.namespace + "TRANSITIONING TO IDLE")
-            self.arm.pending_command.led.color = "transparent"
-
-        elif state is self.state.TELEOP:
-            print(self.namespace + "TRANSITIONING TO TELEOP")
-            self.arm.pending_command.led.color = "transparent"
-
-        elif state is self.state.DISCONNECTED:
-            print(self.namespace + "mobileIO timeout, disabling motion")
-            self.arm.pending_command.led.color = "blue"
-
-        elif state is self.state.EXIT:
-            print(self.namespace + "TRANSITIONING TO EXIT")
-
-        for handler in self._transition_handlers:
-            handler(self, state)
-        self.state = state
-
-    def set_locked_pose(self, position):
-        xyz = np.empty(3)
-        orientation = np.empty((3, 3))
-        self.arm.FK(position, xyz_out=xyz, orientation_out=orientation)
-
-        self.last_locked_seed = position.copy()
-        self.last_locked_xyz = xyz
-        self.last_locked_rot = orientation
-
-    def hold_goal(self):
-        """A goal at the current commanded position with zero velocity, stopping any motion in progress."""
-        hold = np.array(self.arm.last_feedback.position_command)
-        if np.any(np.isnan(hold)):
-            hold = np.array(self.arm.last_feedback.position)
-        if np.any(np.isnan(hold)):
-            return None
-        goal = hebi.arm.Goal(self.arm.size)
-        goal.add_waypoint(t=0.3, position=hold, velocity=np.zeros(self.arm.size))
-        return goal
-
-    def compute_arm_goal(self, arm_input: ArmMobileIOInputs):
-        if np.any(np.isnan(arm_input.phone_pos)) or np.any(np.isnan(arm_input.phone_rot)):
-            print(f'NaN detected in pose from AR device:\n{arm_input.phone_pos}\n{arm_input.phone_rot}')
-            return self.hold_goal()
-
-        phone_offset = arm_input.phone_pos - self.phone_xyz_home
-        rot_mat = self.phone_rot_home
-        arm_xyz_target = self.last_locked_xyz + arm_input.ar_scaling * self.xyz_scale * (rot_mat.T @ phone_offset)
-        arm_rot_target = rot_mat.T @ arm_input.phone_rot @ self.last_locked_rot
-
-        # if ar scaling is 0, move the home AR pose to current pose
-        # this keeps the arm from driving to some weird offset when scaling
-        # is turned back up by the user in the future
-        if arm_input.ar_scaling == 0.0:
-            self.phone_xyz_home = arm_input.phone_pos
-
-        try:
-            joint_target = self.arm.ik_target_xyz_so3(self.last_locked_seed, arm_xyz_target, arm_rot_target)
-        except Exception as e:  # noqa: BLE001 - any IK failure: hold position
-            # Don't let an IK failure stop the command stream (the arm would go limp): hold position
-            print(self.namespace + f'IK failed ({e}), holding position')
-            print(f'target xyz: {arm_xyz_target}')
-            print(f'seed: {self.last_locked_seed}')
-            print(f'target rot:\n{arm_rot_target}')
-            return self.hold_goal()
-
-        arm_goal = hebi.arm.Goal(self.arm.size)
-        arm_goal.add_waypoint(t=self.traj_duration, position=joint_target)
-        return arm_goal
-
-    def home(self, duration):
-        g = hebi.arm.Goal(self.arm.size)
-        g.add_waypoint(t=duration, position=self.arm_home)
-        self.arm.set_goal(g)
-
-    def stop(self):
-        self.transition_to(time(), self.state.EXIT)
-
-
-def setup_mobile_io(m: MobileIO):
-    m.set_button_label(1, '⟲')
-    m.set_button_label(5, 'lock')
-    m.set_button_mode(5, 1)
-    m.set_button_label(7, 'grip')
-    m.set_button_mode(7, 1)
-    m.set_button_label(8, '❌')
-
-
-def parse_mobile_feedback(m: MobileIO):
-    if not m.update(0.0):
-        return False, None
-
-    if m.get_button_state(8):
-        return True, None
-
-    user_home = m.get_button_state(1)
-
-    try:
-        wxyz = m.orientation
-        xyzw = [*wxyz[1:], wxyz[0]]
-        rotation = R.from_quat(xyzw).as_matrix()
-    except ValueError as e:
-        print(f'Error getting orientation as matrix: {e}\n{m.orientation}')
-        # Invalid pose: the arm holds position rather than tracking a made-up orientation
-        rotation = np.full((3, 3), np.nan)
-
-    arm_input = ArmMobileIOInputs(
-        home=user_home,
-        phone_pos=np.copy(m.position),
-        phone_rot=rotation,
-        lock_toggle=m.get_button_diff(5) != 0,
-        locked=m.get_button_state(5) == 0,
-        gripper_closed=m.get_button_state(7),
+    :param lock: A toggle button: on = unlocked (``active``, tracking the phone), off = locked.
+    :param home: Homes the arm (or clears an overtorque fault) while held.
+    :param gripper: Closes the gripper while held or, with ``toggle_gripper``, toggles it on each press. A toggle
+        suits a momentary button, which a layout sent again resets. ``None`` leaves the gripper as it is.
+    :param xyz_scaling: Multiplies the phone's translation (see ``PoseInputs``).
+    """
+    return PoseInputs(
+        xyz=np.copy(m.position),
+        # NaN for an invalid orientation: the arm holds position rather than tracking a made-up one
+        rot=rotation_from_wxyz(m.orientation),
+        xyz_scaling=xyz_scaling,
+        active=bool(m.get_button_state(lock)),
+        gripper_closed=None if gripper is None or toggle_gripper else bool(m.get_button_state(gripper)),
+        gripper_toggle=gripper is not None and toggle_gripper and m.get_button_diff(gripper) == 1,
+        home=bool(m.get_button_state(home)),
     )
 
-    return False, arm_input
+
+LAYOUT_FILE = CONFIG_DIR / "layouts" / "ar_control_sm.json"
+
+
+QUIT_BUTTON = 8
+
+
+def parse_mobile_feedback(m: MobileIO) -> PoseInputs:
+    """The arm inputs from a Mobile IO sample (the controls of ``LAYOUT_FILE``)."""
+    return phone_pose_inputs(m, lock=5, home=1, gripper=7)
+
+
+def mobile_io_pose_device(m: MobileIO, controller: PoseTeleopController, timeout_ms: float = 100.0) -> MobileIODevice[PoseInputs]:
+    """A phone running Mobile IO as ``controller``'s input device.
+
+    Shows ``LAYOUT_FILE`` and reads the AR pose and its buttons with
+    :func:`parse_mobile_feedback`. The home button reads "Clear Fault" during
+    an overtorque fault, and the quit button ends ``run``. Build the
+    controller with ``mapping=device_frame_mapping``.
+    """
+    device = MobileIODevice(m, LAYOUT_FILE, parse_mobile_feedback, quit_button=QUIT_BUTTON, timeout_ms=timeout_ms)
+    show_clear_fault(device, controller)
+    return device
 
 
 if __name__ == "__main__":
+    parser = config_arg_parser("Control an arm by moving a phone (Mobile IO AR)", CONFIG_DIR)
+    add_config_argument(parser, "config", "Arm config, e.g. A-2580-06G.cfg.yaml")
+    args = parser.parse_args()
+    cfg = load_config(args.config, CONFIG_DIR)
     lookup = hebi.Lookup()
     sleep(2)
 
-    # Arm setup
-    cfg = hebi.config.load_config('./config/A-2580-06.cfg.yaml')
-    arm = hebi.arm.create_from_config(cfg, lookup)
+    # Find all hardware before anything starts moving
+    arm, gripper = create_arm(cfg, lookup)
+    arm_control = PoseTeleopController.from_config(arm, cfg, gripper, mapping=device_frame_mapping)
 
-    arm_control = ArmMobileIOControl(arm)
-
-    arm_family = cfg.families[0]
-
-    # Setup MobileIO
-    print('Looking for mobileIO device...')
-    m = create_mobile_io(lookup, arm_family)
-    while m is None:
-        try:
-            print('Waiting for mobileIO device to come online...')
-            sleep(1)
-            m = create_mobile_io(lookup, arm_family)
-        except KeyboardInterrupt:
-            sys.exit()
-
-    print("mobileIO device found.")
-    m.resetUI()
-    m.update()
-    setup_mobile_io(m)
-
-    #######################
-    ## Main Control Loop ##
-    #######################
-
-    while arm_control.running:
-        t = time()
-        try:
-            quit, arm_input = parse_mobile_feedback(m)
-            if quit:
-                break
-            arm_control.update(t, arm_input)
-            arm_control.send()
-        except KeyboardInterrupt:
-            break
-
-    arm_control.stop()
+    m = wait_for_mobile_io(lookup, cfg.families[0])
+    run(arm_control, mobile_io_pose_device(m, arm_control))
