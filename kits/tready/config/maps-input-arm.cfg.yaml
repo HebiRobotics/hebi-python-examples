@@ -1,0 +1,6 @@
+# MAPS input device (leader) for the Tready MAPS demo
+version: 1.1
+families: ["MAPS"]
+names: ["J1-A", "J2-B", "J2-A", "J3-B", "J3-A", "J4-B", "J4-A"]
+# For the MAPS arm's end-effector pose, which the follower copies
+hrdf: "../../../advanced/demos/MAPS_control/hrdf/mapsArm_7DoF_standard.hrdf"

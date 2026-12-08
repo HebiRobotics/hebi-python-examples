@@ -1,0 +1,42 @@
+# 7-DoF double-shoulder follower arm with gripper for the Tready MAPS demo
+version: 1.1
+families: ["Arm"]
+names: ["J1_base", "J2A_shoulder1", "J3_shoulder2", "J4_elbow1", "J5_elbow2", "J6_wrist1", "J7_wrist2"]
+hrdf: "../../arms/config/hrdf/A-2303-01.hrdf"
+
+gains:
+  default: "../../arms/config/gains/A-2303-01.xml"
+  gripper: "../../arms/config/gains/gripper_spool_gains.xml"
+
+user_data:
+  home_position: [0.0, -1.0, 0.0, -0.6, -1.5707963, 1.0, 0.0]  # rad
+  trajectory_duration: 0.3    # s; how closely the arm follows the MAPS arm
+
+  # Gains for the second shoulder module (the DoubleShoulder plugin's module).
+  # hebi-py doesn't load them, so the demo sends them.
+  mirror_gains: "../../arms/config/gains/mirror_shoulder.xml"
+
+  has_gripper: true
+  gripper_close_effort: -5.0  # Nm
+  gripper_open_effort: 1.0    # Nm
+
+plugins:
+  - type: GravityCompensationEffort
+    name: gravComp
+    enabled: true
+    ramp_time: 5
+
+  - type: DynamicsCompensationEffort
+    name: dynamicsComp
+    enabled: true
+    ramp_time: 5
+
+  # Second shoulder module, mirroring joint index 1 (J2A_shoulder1)
+  - type: DoubledJoint
+    name: DoubleShoulder
+    enabled: true
+    ramp_time: 5
+    group_family: ["Arm"]
+    group_name: ["J2B_shoulder1"]
+    index: 1
+    mirror: true
