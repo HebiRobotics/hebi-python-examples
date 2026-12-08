@@ -11,7 +11,7 @@ import hebi
 from kits.common.mobile_io import wait_for_mobile_io
 
 from ..camera.camera import HebiCamera
-from ..camera.pan_tilt_mast import (
+from ..camera.pan_tilt_mast_legacy import (
     CameraMast,
     CameraMastExitState,
     CameraMastFaultState,
