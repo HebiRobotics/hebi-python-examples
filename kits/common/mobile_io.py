@@ -32,7 +32,7 @@ def wait_for_mobile_io(lookup: hebi.Lookup, family: str, name: str = "mobileIO",
     tries = 0
     while (m := create_mobile_io(lookup, family, name)) is None:
         try:
-            print("Waiting for mobileIO device to come online...")
+            print(f"Waiting for mobileIO device '{family}/{name}' to come online...")
             tries += 1
             if tries % reset_every == 0:
                 lookup.reset()

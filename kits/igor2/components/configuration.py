@@ -90,12 +90,7 @@ class Igor2Config(object):
     # Return a mobile IO object (blocking until it is found)
     def get_controller(self):
         import hebi
-        from time import sleep
-        lookup = hebi.Lookup()
-        mio = hebi.util.create_mobile_io(lookup, self._mobile_io_family, self._mobile_io_name)
-        while mio is None:
-            print(f'Could not find mobileIO on network with\nfamily: {self._mobile_io_family}\nname: {self._mobile_io_name}')
-            sleep(1)
-            mio = hebi.util.create_mobile_io(lookup, self._mobile_io_family, self._mobile_io_name)
+        from kits.common.mobile_io import wait_for_mobile_io
+        mio = wait_for_mobile_io(hebi.Lookup(), self._mobile_io_family, self._mobile_io_name)
         mio._group.feedback_frequency = self._mobile_io_frequency
         return mio

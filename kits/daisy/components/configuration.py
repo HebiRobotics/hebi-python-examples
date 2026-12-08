@@ -9,16 +9,10 @@ import os
 def _controller_by_mobile_io_selector(family, name, feedback_frequency):
     import hebi
     from time import sleep
+    from kits.common.mobile_io import wait_for_mobile_io
     lookup = hebi.Lookup()
     sleep(2)
-    mio = hebi.util.create_mobile_io(lookup, family, name)
-    while mio is None:
-        msg = 'Could not find Mobile IO on network with\nfamily: {0}\nname: {1}'.format(family, name)
-        print(msg)
-        sleep(1)
-        mio = hebi.util.create_mobile_io(lookup, family, name)
-
-    return mio  # HebiModuleController(group)
+    return wait_for_mobile_io(lookup, family, name)  # HebiModuleController(group)
 
 
 # ------------------------------------------------------------------------------
