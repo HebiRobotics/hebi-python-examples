@@ -123,6 +123,7 @@ class MobileIODevice(Generic[I]):
         e.g. resuming after a dropout doesn't swap the controls under the operator's fingers.
     :param timeout_ms: How long ``poll()`` waits for a sample. Use 0 when the demo's ``step`` already paces the main
         loop.
+    :param reset_ui_on_close: Restore the Mobile IO's default layout when the demo ends.
     """
 
     LAYOUT_RETRY_S = 0.5
@@ -137,12 +138,14 @@ class MobileIODevice(Generic[I]):
         idle_inputs: Any = None,
         alternates: Mapping[type, tuple] | None = None,
         timeout_ms: float = 100.0,
+        reset_ui_on_close: bool = False,
     ):
         self.m = m
         self.quit_button = quit_button
         self.idle_inputs = idle_inputs
         self.alternates = dict(alternates or {})
         self.timeout_ms = timeout_ms
+        self.reset_ui_on_close = reset_ui_on_close
         self.quit_requested = False
         if isinstance(layouts, Mapping):
             configs = layouts
@@ -189,6 +192,9 @@ class MobileIODevice(Generic[I]):
 
     def close(self):
         """Say on the Mobile IO that the demo stopped, in place of every status line."""
+        if self.reset_ui_on_close:
+            self.m.resetUI()
+            self._sent_status = None  # the text and LED are cleared too
         with self._lock:
             self._status_lines.clear()
         self.set_status("Demo stopped.", "red")

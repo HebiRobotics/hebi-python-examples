@@ -1,277 +1,180 @@
-import datetime
+from __future__ import annotations
+
 import os
 import sys
+import time
 import typing
 import warnings
-from time import sleep, time
+from dataclasses import dataclass
+from pathlib import Path
 
 import hebi
-import numpy as np
-from hebi.util import create_mobile_io
-from scipy.spatial.transform import Rotation as R
 
-from kits.arms.ar_control_sm_legacy import (
-    ArmControlState,
-    ArmMobileIOControl,
-    ArmMobileIOInputs,
+from kits.arms.ar_control_sm import phone_pose_inputs
+from kits.arms.arm_controller import ArmHomingState, ArmOvertorqueState, show_clear_fault
+from kits.arms.pose_teleop import (
+    PoseIdleState,
+    PoseInputs,
+    PoseTeleopController,
+    PoseTeleopState,
+    device_frame_mapping,
 )
+from kits.common.config import add_config_argument, config_arg_parser, load_config
+from kits.common.input_device import run
+from kits.common.mobile_io import MobileIODevice, wait_for_mobile_io
+from kits.common.state_machine import Controller, ControllerState, wait_for
 
 from ..bases.omni_base import ChassisVelocity, OmniBase
-from .rosie_utils import set_mobile_io_instructions, setup_arm, setup_base
+from .rosie_utils import setup_arm, setup_base
 
 if typing.TYPE_CHECKING:
+    from collections.abc import Callable
+
     from hebi._internal.mobile_io import MobileIO
 
 
-def mio_layout_updater(mio: "MobileIO"):
+@dataclass(eq=False)
+class RosieDriveState(ControllerState["RosieBaseController"]):
+    """Drives the base from the phone: each sample ramps it to that velocity, and back to a stop if no more come."""
 
-    def update_mobile_io(controller: ArmMobileIOControl, new_state: ArmControlState):
-        if controller.state == new_state:
-            return
-
-        if new_state is new_state.HOMING:
-            controller.arm.pending_command.led.color = "magenta"
-            msg = "Robot Homing Sequence\nPlease wait..."
-            set_mobile_io_instructions(mio, msg)
-
-        elif new_state is new_state.TELEOP:
-            controller.arm.pending_command.led.color = "transparent"
-            # Print Instructions
-            set_mobile_io_instructions(mio, "Robot Ready to Control", color="green")
-
-        elif new_state is new_state.DISCONNECTED:
-            controller.arm.pending_command.led.color = "blue"
-
-        elif new_state is new_state.EXIT:
-            print("TRANSITIONING TO EXIT")
-            controller.arm.pending_command.led.color = "transparent"
-
-            # unset mobileIO control config
-            mio.resetUI()
-            set_mobile_io_instructions(mio, "Demo Stopped.", color="red")
-
-    return update_mobile_io
+    def receive_inputs(self, t_now, inputs: ChassisVelocity, **kwargs):
+        self.controller.base.build_smooth_velocity_trajectory(inputs.x, inputs.y, inputs.rz, t_now)
 
 
-class RosieControl:
-    def __init__(self, base: "OmniBase"):
-        self.base = base
-        self.running = True
-        self.on_shutdown = lambda: None
+@dataclass(eq=False)
+class RosieBaseFaultState(ControllerState["RosieBaseController"]):
+    """M-stop: drop the trajectory, so nothing is driven to on release. Driving resumes once it's released."""
 
-    def update(self, t_now, base_inputs: "ChassisVelocity | None"):
-        self.base.update(t_now)
-        if base_inputs is None:
-            return
-        self.base.build_smooth_velocity_trajectory(base_inputs.x, base_inputs.y, base_inputs.rz, t_now)
-
-    def send(self):
-        self.base.send()
-
-    def stop(self):
-        self.running = False
-        self.base.base_command.velocity = np.zeros(3)
-        self.on_shutdown()
+    def on_enter(self, from_state, **kwargs):
+        self.controller.base.clear_motion()
 
 
-def setup_mobile_io(m: "MobileIO"):
-    """Sets up mobileIO interface.
+@dataclass(eq=False)
+class RosieBaseExitState(ControllerState["RosieBaseController"]):
+    """Stop the wheels. ``Controller.stop`` then stops the base's thread, which commands them to stop once more."""
 
-    Return a function that parses mobileIO feedback into the format
-    expected by the Demo
+    def on_enter(self, from_state, **kwargs):
+        self.controller.base.clear_motion()
+
+
+class RosieBaseController(Controller["OmniBase", ChassisVelocity]):
+    """Rosie's omni base on its own thread, driven by ``ChassisVelocity`` samples.
+
+    Nothing moves until the first sample. Without samples for ``input_timeout`` the base ramps to a stop.
     """
 
-    # Base
-    reset_pose_btn = 1
-    quit_demo_btn = 8
+    def __init__(self, base: OmniBase, *, input_timeout: float | None = 1.0):
+        super().__init__(base, RosieDriveState, RosieBaseFaultState, RosieBaseExitState, input_timeout=input_timeout, name="Base")
 
-    side_joy = 1  # Left Pad Left/Right
-    forward_joy = 2  # Left Pad Up/Down
-    ar_xyz_scale_slider = 4
-    turn_joy = 7  # Right Pad Left/Right
+    @property
+    def base(self) -> OmniBase:
+        return self.manager
 
-    m.resetUI()
+    def on_disconnect(self):
+        # A wheel position hold would fight anyone pushing the base: ramp the chassis to a stop instead
+        self.base.build_smooth_velocity_trajectory(0.0, 0.0, 0.0, time.time())
 
-    m.set_button_label(reset_pose_btn, "⟲", blocking=False)
-    m.set_button_label(quit_demo_btn, "❌", blocking=False)
 
-    m.set_axis_label(side_joy, "", blocking=False)
-    m.set_axis_label(forward_joy, "Translate", blocking=False)
-    m.set_axis_label(ar_xyz_scale_slider, "XYZ\nScale", blocking=False)
-    m.set_axis_label(turn_joy, "", blocking=False)
-    m.set_axis_label(8, "Rotate", blocking=False)
+# Mobile IO layout: config/layouts/rosie.json, or rosie_base.json without an arm.
+# The arm buttons are the AR arm demo's (ar_control_sm.py).
+LAYOUT_DIR = Path(__file__).parent / "config" / "layouts"
+RESET_POSE_BTN = 1
+ARM_LOCK_BTN = 5
+GRIPPER_CLOSE_BTN = 7
+QUIT_DEMO_BTN = 8
+SIDE_JOY = 1  # Left Pad Left/Right
+FORWARD_JOY = 2  # Left Pad Up/Down
+AR_XYZ_SCALE_SLIDER = 4
+TURN_JOY = 7  # Right Pad Left/Right
 
-    for i, snap in enumerate([0, 0, 0, np.nan, 0, 0, 0, 0]):
-        m.set_snap(i + 1, snap)
 
-    global ar_scaling
-    ar_scaling = 1.0
-    m.set_axis_value(ar_xyz_scale_slider, ar_scaling)
+def base_inputs(m: MobileIO) -> ChassisVelocity:
+    """The left pad translates the base and the right pad turns it."""
+    return ChassisVelocity(
+        pow(m.get_axis_state(FORWARD_JOY), 3),
+        pow(-m.get_axis_state(SIDE_JOY), 3),
+        pow(-m.get_axis_state(TURN_JOY), 3) * 2,
+    )
 
-    m.set_led_color("yellow")
 
-    # Arm
-    arm_lock = 3
-    gripper_close = 4
+def arm_parser() -> Callable[[MobileIO], tuple[ChassisVelocity, PoseInputs]]:
+    """A parser for the base and the arm.
 
-    m.set_button_label(arm_lock, "Arm 🔒", blocking=False)
-    m.set_button_label(gripper_close, "Gripper", blocking=False)
-    m.set_button_mode(arm_lock, 1)
-    m.set_button_mode(gripper_close, 1)
-    m.set_button_output(arm_lock, 1)
-    m.set_button_output(gripper_close, 1)
+    The lock button unlocks the arm to follow the phone in AR, scaled by the
+    XYZ Scale slider (read while locked), and grip toggles the gripper.
+    """
+    ar_scaling = 1.0  # the layout's XYZ Scale slider starts at the top
 
-    def parse_mobile_io_feedback(m: "MobileIO"):
-        if not m.update(0.0):
-            return False, None, None
+    def parse(m: MobileIO) -> tuple[ChassisVelocity, PoseInputs]:
+        nonlocal ar_scaling
+        if m.get_button_state(ARM_LOCK_BTN):
+            m.set_axis_value(AR_XYZ_SCALE_SLIDER, (2 * ar_scaling) - 1.0)
         else:
-            if m.get_button_state(quit_demo_btn):
-                return True, None, None
+            ar_scaling = (m.get_axis_state(AR_XYZ_SCALE_SLIDER) + 1.0) / 2.0
+            if ar_scaling < 0.1:
+                ar_scaling = 0.0
+        arm_inputs = phone_pose_inputs(m, lock=ARM_LOCK_BTN, home=RESET_POSE_BTN, gripper=GRIPPER_CLOSE_BTN, xyz_scaling=ar_scaling)
+        return base_inputs(m), arm_inputs
 
-            user_reset = m.get_button_state(reset_pose_btn)
+    return parse
 
-            chassis_velocity = ChassisVelocity(
-                pow(m.get_axis_state(forward_joy), 3),
-                pow(-m.get_axis_state(side_joy), 3),
-                pow(-m.get_axis_state(turn_joy), 3) * 2,
-            )
 
-            try:
-                wxyz = m.orientation
-                xyzw = [*wxyz[1:], wxyz[0]]
-                rotation = R.from_quat(xyzw).as_matrix()
-            except ValueError as e:
-                print(f"Error getting orientation as matrix: {e}\n{m.orientation}")
-                rotation = np.eye(3)
+def rosie_mobile_io(m: MobileIO, arm_control: PoseTeleopController | None) -> MobileIODevice:
+    """The phone driving Rosie: the base, and the arm if there is one, for ``run``.
 
-            if m.get_button_diff(arm_lock) != 0:
-                if not m.get_button_state(arm_lock):
-                    m.set_button_label(arm_lock, "Arm 🔒", blocking=False)
-                elif m.get_button_state(arm_lock):
-                    m.set_button_label(arm_lock, "Arm 🔓", blocking=False)
+    The layout comes from a file; only the home button's "Clear Fault" label,
+    the status text and the LED change at runtime.
+    """
+    if arm_control is None:
+        layout, parse = LAYOUT_DIR / "rosie_base.json", lambda m: (base_inputs(m),)
+    else:
+        layout, parse = LAYOUT_DIR / "rosie.json", arm_parser()
+    device = MobileIODevice(m, layout, parse, quit_button=QUIT_DEMO_BTN, reset_ui_on_close=True)
+    if arm_control is None:
+        device.set_status("Robot Ready to Control", "green")
+        return device
+    device.set_status("", "yellow")  # the arm's states set the text
 
-            locked = m.get_button_state(arm_lock)
-            global ar_scaling
-            if locked:
-                m.set_axis_value(ar_xyz_scale_slider, (2 * ar_scaling) - 1.0)
-            if not locked:
-                ar_scaling = (m.get_axis_state(ar_xyz_scale_slider) + 1.0) / 2.0
-                if ar_scaling < 0.1:
-                    ar_scaling = 0.0
+    def show_arm_status(controller, new_state):
+        match new_state:
+            case ArmHomingState():
+                device.set_status("Robot Homing Sequence\nPlease wait...")
+            case PoseIdleState():
+                device.set_status("Robot Ready to Control", "green")
+            case PoseTeleopState():
+                # The parser holds the XYZ Scale slider while the arm follows the phone
+                device.set_status("Arm active\nXYZ scale is locked", "green")
+            case ArmOvertorqueState():
+                device.set_status("Torque limit exceeded\nPress Clear Fault", "yellow")
 
-            arm_inputs = ArmMobileIOInputs(
-                phone_pos=np.copy(m.position),
-                phone_rot=rotation,
-                ar_scaling=ar_scaling,
-                lock_toggle=(m.get_button_diff(arm_lock) != 0),
-                locked=(not locked),
-                gripper_closed=m.get_button_state(gripper_close),
-                home=user_reset,
-            )
-
-            return False, chassis_velocity, arm_inputs
-
-    return parse_mobile_io_feedback
+    arm_control.add_transition_handler(show_arm_status)
+    show_clear_fault(device, arm_control)
+    return device
 
 
 if __name__ == "__main__":
+    config_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config")
+    parser = config_arg_parser("Rosie: omni base + AR-controlled arm", config_dir)
+    add_config_argument(parser, "config", "Rosie config, e.g. rosie-t.cfg.yaml")
+    args = parser.parse_args()
+    cfg = load_config(args.config, config_dir)
+    family = cfg.families[0]
     lookup = hebi.Lookup()
 
-    root_dir = os.path.dirname(__file__)
-    cfg_file = os.path.join(root_dir, "config", "rosie-t.cfg.yaml")
-    cfg = hebi.config.load_config(cfg_file)
-    family = cfg.families[0]
+    # Find all hardware before anything starts moving
+    m = wait_for_mobile_io(lookup, family)
+    base_control = RosieBaseController(setup_base(lookup, family))
 
-    # mobileIO setup
-    print("Waiting for mobileIO device to come online...")
-    while (m := create_mobile_io(lookup, family)) is None:
-        print("Could not find mobileIO device, waiting...")
-        sleep(0.5)
-
-    print("mobileIO device found.")
-    parse_mobile_feedback = setup_mobile_io(m)
-
-    # Base setup
-    base = setup_base(lookup, family)
-    base_control = RosieControl(base)
-
-    tries = 3
     arm, gripper = setup_arm(cfg, lookup)
-    while arm is None and tries > 0:
-        sleep(1)
-        tries -= 1
-        arm, gripper = setup_arm(cfg, lookup)
-
     if arm is None:
-        warnings.warn("Could not find arm! Continuing without...")
+        warnings.warn("Could not find arm! Continuing without...", stacklevel=1)
         arm_control = None
+        controllers = [base_control]
     else:
-        while not arm.update():
-            print("Waiting for feedback from arm...")
-            sleep(1.0)
+        wait_for(lambda: arm.update() or None, "feedback from the arm")
+        arm_control = PoseTeleopController.from_config(arm, cfg, gripper, mapping=device_frame_mapping)
+        controllers = [base_control, arm_control]
+    device = rosie_mobile_io(m, arm_control)
 
-        args = []
-        if user_data := cfg.user_data:
-            args.append(user_data["homing_duration"])
-            args.append(user_data["delay_time"])
-            args.append(np.array(user_data["xyz_scale"]))
-
-        arm_control = ArmMobileIOControl(arm, gripper, *args)
-
-    if arm_control:
-        arm_control._transition_handlers.append(mio_layout_updater(m))
-    else:
-        set_mobile_io_instructions(m, "Robot Ready to Control", color="green")
-
-        def on_shutdown():
-            if m:
-                set_mobile_io_instructions(m, "Demo Stopped.", color="red")
-
-        base_control.on_shutdown = on_shutdown
-
-    #######################
-    ## Main Control Loop ##
-    #######################
-
-    logging = True
-
-    if logging:
-        rosie_dir = os.path.dirname(__file__)
-        now = datetime.datetime.now()
-        base.group.start_log(
-            os.path.join(rosie_dir, "logs"),
-            f"base_{now:%Y-%m-%d-%H-%M-%S}",
-            mkdirs=True,
-        )
-        if arm:
-            arm.group.start_log(
-                os.path.join(rosie_dir, "logs"),
-                f"arm_{now:%Y-%m-%d-%H-%M-%S}",
-                mkdirs=True,
-            )
-
-    while base_control.running and (arm_control is None or arm_control.running):
-        t = time()
-        try:
-            quit, base_inputs, arm_inputs = parse_mobile_feedback(m)
-            base_control.update(t, base_inputs)
-            if arm_control:
-                arm_control.update(t, arm_inputs)
-        except KeyboardInterrupt:
-            quit = True
-
-        if quit:
-            base_control.stop()
-            if arm_control:
-                arm_control.transition_to(t, ArmControlState.EXIT)
-
-        base_control.send()
-        if arm_control:
-            arm_control.send()
-
-    if logging:
-        base.group.stop_log()
-        if arm:
-            arm.group.stop_log()
-
+    run(controllers, device, log_dir=os.path.join(os.path.dirname(__file__), "logs"))
     sys.exit(0)
