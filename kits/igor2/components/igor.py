@@ -4,12 +4,16 @@ from numpy import matlib
 from .arm import Arm
 from .chassis import Chassis
 from .leg import Leg
-from .joystick_interface import register_igor_event_handlers
+from .joystick_interface import (
+    I_TERM_AXIS, IDLE_LAYOUT_FILE, RUN_LAYOUT_FILE, SOFT_SHUTDOWN_BUTTON, START_BUTTON, register_igor_event_handlers,
+)
 from .configuration import Igor2Config
 
 from math import atan2, degrees, radians
 from time import sleep, time
 from util import math_utils
+
+from kits.common.mobile_io import send_layout_until_acked
 
 import hebi
 import sys
@@ -288,13 +292,10 @@ class Igor(object):
 
         mio = self._mobile_io
 
-        layout_dir = os.path.join(os.path.dirname(__file__), '..', 'layout')
-        success = mio.send_layout(layout_file=os.path.join(layout_dir, 'idle.json'))
-        if not success:
-            print("Error sending layout to Mobile IO!")
+        send_layout_until_acked(mio, IDLE_LAYOUT_FILE)
 
-        mio.set_button_output(3, 1)
-        mio.set_button_output(4, 0)
+        mio.set_button_output(START_BUTTON, 1)
+        mio.set_button_output(SOFT_SHUTDOWN_BUTTON, 0)
         mio.set_led_color('blue')
 
         if self._num_spins > 0:
@@ -326,13 +327,11 @@ class Igor(object):
         group.send_command(group_command)
 
         mio = self._mobile_io
-        success = mio.send_layout(layout_file=os.path.join(layout_dir, 'run.json'))
-        if not success:
-            print("Error sending layout to Mobile IO!")
+        send_layout_until_acked(mio, RUN_LAYOUT_FILE)
 
-        mio.set_button_output(3, 0)
-        mio.set_button_output(4, 1)
-        mio.set_axis_value(5, -1)
+        mio.set_button_output(START_BUTTON, 0)
+        mio.set_button_output(SOFT_SHUTDOWN_BUTTON, 1)
+        mio.set_axis_value(I_TERM_AXIS, -1)
         mio.set_led_color('green')
 
 
@@ -755,7 +754,7 @@ class Igor(object):
             self._mobile_io = self._config.get_controller()
 
             def idle_to_running(fbk: 'GroupFeedback'):
-                if self._config.controller_mapping.exit_idle_mode(fbk) == 1:
+                if fbk[0].io.b.get_int(START_BUTTON) == 1:
                     self._leave_idle_flag = True
 
             self._mobile_io._group.add_feedback_handler(idle_to_running)
