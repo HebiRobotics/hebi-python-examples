@@ -39,7 +39,7 @@ python3 daisy.py
 
 ## Controls
 
-The demo provides default mappings for the Mobile IO app. You can modify them, if needed, by editing the `components/configuration.py` file directly.
+The demo sends the Mobile IO layout in [layout/daisy.json](layout/daisy.json). To change the controls, edit that file and the channel numbers at the top of [components/joystick_interface.py](components/joystick_interface.py).
 
 ### Mobile IO
 
@@ -47,8 +47,8 @@ The demo provides default mappings for the Mobile IO app. You can modify them, i
 | ----------------- | ----------------- | ----------- |
 | Right Joystick (`A8` and `A7`)  | Base X-Y Velocity (forward/back, left/right) |  |
 | Left Joystick (`A1`) | Base Theta Velocity (turning) |  |
-| Slider (`A3`) | Chassis Z Velocity (body height up and down) |  | 
-| Button (`B1`) | Toggle Stance Mode / Step Mode | When in stance mode the robot chassis will shift around due to the joystick velocity commands, but the feet will not move. The button is blue when in stance mode. |
+| Slider (`A4`) | Chassis Z Velocity (body height up and down) |  | 
+| Button (`B1`) | Toggle Stance Mode / Step Mode | When in stance mode the robot chassis will shift around due to the joystick velocity commands, but the feet will not move. The button is highlighted when in stance mode. |
 | Button (`B8`) | Exit the demo. | The border of the the HEBI Mobile I/O app will no longer be highlighted green after exiting. |
 
 ![Controller Image](resources/images/controller.png)

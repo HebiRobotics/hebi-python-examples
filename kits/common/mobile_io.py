@@ -52,6 +52,16 @@ def set_mobile_io_instructions(mobile_io: MobileIO, message: str, color: str | N
     print("[mobileIO] " + message)
 
 
+def send_layout_until_acked(mobile_io: MobileIO, layout_file: str | Path) -> None:
+    """Send a layout file, and send it again until the Mobile IO acknowledges it.
+
+    A send that isn't acknowledged may not have been applied, so the controls
+    on screen wouldn't be known. For demos without a :class:`MobileIODevice`.
+    """
+    while not mobile_io.send_layout(layout_file=str(layout_file)):
+        print("Mobile IO didn't acknowledge the layout, sending it again...")
+
+
 @dataclass
 class LayoutConfig:
     """A Mobile IO layout and how to read it.
