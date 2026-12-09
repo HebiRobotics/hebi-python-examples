@@ -13,7 +13,7 @@ if typing.TYPE_CHECKING:
 
 
 def setup_base(lookup: "Lookup", base_family: str):
-    from ..bases.omni_base import OmniBase
+    from ..bases.omni_base_legacy import OmniBase
 
     wheel_names = ["W1", "W2", "W3"]
 
