@@ -56,6 +56,7 @@ from .haptic_input import HapticBindings, HapticInputReader
 
 if TYPE_CHECKING:
     from hebi.arm import Arm, Gripper
+    from hebi.experimental import HapticHandleState
 
 CONFIG_DIR = Path(__file__).absolute().parent / "config"
 
@@ -99,6 +100,11 @@ class HapticPoseDevice:
     @property
     def quit_requested(self) -> bool:
         return self.reader.quit_requested
+
+    @property
+    def handle(self) -> HapticHandleState | None:
+        """The handle state of the last sample ``poll`` read (``None`` before the first), e.g. for its axes."""
+        return self.reader.handle
 
     def attach(self, controller: PoseTeleopController):
         self.force_feedback.attach(controller)

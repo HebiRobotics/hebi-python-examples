@@ -24,7 +24,9 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -143,6 +145,46 @@ class FakeMobileIO:
 @pytest.fixture
 def fake_mobile_io():
     return FakeMobileIO()
+
+
+class FakeHaptic:
+    """Stands in for ``hebi.experimental.HapticArm``: feedback freshness, pose, handle state, force commands.
+
+    The handle starts floating, with every button up and every axis at 0 V.
+    """
+
+    def __init__(self):
+        from hebi.experimental import ButtonState, HapticHandleState
+
+        self.fbk = [SimpleNamespace(receive_time=0)]  # μs, as one module's Feedback: the reader checks it for new feedback
+        self.position = np.zeros(3, dtype=np.float32)
+        self.orientation = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
+        up = ButtonState.UP
+        self.handle = HapticHandleState(True, up, up, up, up, a1=0.0, a2=0.0, a3=0.0, a4=0.0, a5=0.0)
+        self.forces = []
+        self.cleared = 0
+
+    def sample(self, h=None, xyz=None):
+        """A new feedback packet, optionally with a new handle state ``h`` and position ``xyz``."""
+        self.fbk[0].receive_time += 1000
+        if h is not None:
+            self.handle = h
+        if xyz is not None:
+            self.position = np.asarray(xyz, dtype=np.float32)
+
+    def get_handle_state(self):
+        return self.handle
+
+    def set_force_feedback(self, force, frame=None):
+        self.forces.append(np.array(force))
+
+    def clear_force_feedback(self):
+        self.cleared += 1
+
+
+@pytest.fixture
+def haptic():
+    return FakeHaptic()
 
 
 # Fixtures shared by the Tready test files

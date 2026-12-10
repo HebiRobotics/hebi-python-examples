@@ -20,10 +20,14 @@ Every binding is optional; an unbound action never happens. ``teleop`` only
 counts while the handle is floating and ``playback`` only while it is docked,
 so the two can share a button. A ``quit`` binding ends the demo; without one,
 Ctrl+C does.
+
+The handle's analog axes (``a1``..``a5``, e.g. a joystick or a slider) are
+read with :class:`HandleAxis`; what they drive is up to the demo.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -38,6 +42,44 @@ if TYPE_CHECKING:
 
 BUTTONS = ("b1", "b2", "b3", "b4")
 EVENTS = ("press", "release", "hold", "toggle")
+AXES = ("a1", "a2", "a3", "a4", "a5")
+
+
+@dataclass(frozen=True)
+class HandleAxis:
+    """One spring-centred analog axis of the handle, ``"aN"``, or ``"-aN"`` to reverse it.
+
+    The handle's analog pins read volts: ``center`` at rest, and ``center ± span``
+    at the ends. Within ``deadzone`` (a fraction of ``span``) of the centre the
+    axis reads 0, so a stick resting slightly off centre doesn't creep.
+    """
+
+    name: str
+    sign: float = 1.0
+    center: float = 2.5
+    span: float = 2.5
+    deadzone: float = 0.1
+
+    def __post_init__(self):
+        if self.span <= 0 or not 0 <= self.deadzone < 1:
+            raise ValueError(f"Axis {self.name} needs span > 0 and 0 <= deadzone < 1, got span={self.span}, deadzone={self.deadzone}")
+
+    @classmethod
+    def from_config(cls, cfg: str, **calibration: float) -> HandleAxis:
+        name = cfg.removeprefix("-")
+        if name not in AXES:
+            raise ValueError(f"Bad axis '{cfg}': expected one of {', '.join(AXES)}, optionally with a leading '-'")
+        return cls(name, -1.0 if cfg.startswith("-") else 1.0, **calibration)
+
+    def read(self, handle: HapticHandleState) -> float:
+        """The axis in [-1, 1], 0 at rest; also 0 if it reports NaN (no such axis on this handle)."""
+        volts = float(getattr(handle, self.name))
+        if math.isnan(volts):
+            return 0.0
+        value = max(-1.0, min(1.0, (volts - self.center) / self.span))
+        # Rescaled past the deadzone, so the value starts from 0 at its edge
+        magnitude = max(0.0, abs(value) - self.deadzone) / (1.0 - self.deadzone)
+        return self.sign * math.copysign(magnitude, value)
 
 
 @dataclass
@@ -95,7 +137,8 @@ class HapticInputReader:
 
     Only this reader may call ``haptic.get_handle_state()``: each call consumes
     the button press/release events. ``quit_requested`` is set once the ``quit``
-    binding is active.
+    binding is active. ``handle`` is the handle state of the last sample read
+    (``None`` before the first), for code that also needs its axes.
     """
 
     def __init__(self, haptic: HapticArm, bindings: HapticBindings):
@@ -103,6 +146,7 @@ class HapticInputReader:
         self.bindings = bindings
         self._last_receive_us = 0
         self.quit_requested = False
+        self.handle: HapticHandleState | None = None
 
     def read(self) -> PoseInputs | None:
         """The next sample, or ``None`` if the haptic hasn't sent new feedback since the last call."""
@@ -111,7 +155,7 @@ class HapticInputReader:
             return None
         self._last_receive_us = receive_us
 
-        handle = self.haptic.get_handle_state()
+        handle = self.handle = self.haptic.get_handle_state()
         b = self.bindings
 
         def active(binding: Binding | None) -> bool:
