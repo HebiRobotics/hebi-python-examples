@@ -306,9 +306,7 @@ if __name__ == "__main__":
 
     from kits.common.input_device import run
     from kits.common.mobile_io import wait_for_mobile_io
-    from kits.tready.demo_runner import LAYOUT_DIR, create_base_controller, load_config, log_dir, parse_args
-    from kits.tready.treaded_base import TreadyStartupState, TreadyTeleopState
-    from kits.tready.tready_mobile_io import TreadyMobileIO, update_drive_mode, update_startup_mode
+    from kits.tready.demo_runner import create_base_controller, drive_mobile_io, load_config, log_dir, parse_args
 
     args = parse_args("Drive a Tready / Treadward base with a Mobile IO")
     cfg = load_config(args.base_config)
@@ -318,13 +316,4 @@ if __name__ == "__main__":
     m = wait_for_mobile_io(lookup, cfg.families[0])
     base_control = create_base_controller(cfg, lookup)
 
-    device = TreadyMobileIO(
-        m,
-        {
-            TreadyStartupState: (LAYOUT_DIR / "TreadwardStartupController.json", update_startup_mode),
-            TreadyTeleopState: (LAYOUT_DIR / "TreadwardDriveController.json", update_drive_mode),
-        },
-        quit_button=8,
-    )
-
-    run([base_control], device, log_dir=log_dir(args))
+    run([base_control], drive_mobile_io(m), log_dir=log_dir(args))

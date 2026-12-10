@@ -9,7 +9,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation as R
 
 from kits.common.config import user_data
-from kits.common.input_device import InputDevice, run
+from kits.common.input_device import DeviceGroup, InputDevice, run
 from kits.common.utils import rotation_from_wxyz, timestamped_log_name
 
 
@@ -269,3 +269,72 @@ def test_run_does_not_feed_the_sample_that_quits():
     controller, device = FakeController(), FakeDevice([1, "quit"])
     run(controller, device)
     assert controller.inputs == [1]
+
+
+def test_device_group_gives_each_device_its_controllers():
+    events = []
+    base, arm, mast = (FakeController(name=n, events=events) for n in ("Base", "Arm", "Mast"))
+    base_device, arm_device = FakeDevice([1, None, None]), FakeDevice([("a", "m"), None, ("b", None)])
+    run([base, arm, mast], DeviceGroup(base_device, (arm_device, 2)))
+    assert base_device.attached is base, "a device on its own gets its controller alone"
+    assert arm_device.attached == [arm, mast]
+    assert base.inputs == [1] and arm.inputs == ["a", "b"] and mast.inputs == ["m"]
+    assert events.count("device.close") == 2
+
+
+def test_device_group_gives_a_device_with_a_count_of_one_a_list():
+    """As run([controller], device): the device is attached to a list and returns a 1-tuple, which is unpacked."""
+    base, arm = FakeController(name="Base"), FakeController(name="Arm")
+    base_device, arm_device = FakeDevice([(1,), None, (2,)]), FakeDevice(["a", "b", None])
+    run([base, arm], DeviceGroup((base_device, 1), arm_device))
+    assert base_device.attached == [base] and arm_device.attached is arm
+    assert base.inputs == [1, 2] and arm.inputs == ["a", "b"]
+
+
+def test_device_group_rejects_a_sample_with_the_wrong_number_of_inputs():
+    try:
+        device = FakeDevice([(1, 2)])
+        device.events = []
+        DeviceGroup((device, 1)).poll()
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a 2-tuple from a device for 1 controller is an error")
+
+
+def test_device_group_gives_no_inputs_without_its_required_device():
+    base, arm = FakeController(name="Base"), FakeController(name="Arm")
+    base_device, arm_device = FakeDevice([1, None, 2]), FakeDevice(["a", "b", "c"])
+    run([base, arm], DeviceGroup(base_device, arm_device, required=base_device))
+    assert base.inputs == [1, 2] and arm.inputs == ["a", "c"], "the arm's sample is dropped while the base has none"
+    assert arm_device.samples == [], "the arm device was still polled"
+
+
+def test_device_group_required_must_be_one_of_its_devices():
+    try:
+        DeviceGroup(FakeDevice([]), required=FakeDevice([]))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a required device outside the group is an error")
+
+
+def test_device_group_closes_every_device_if_one_fails():
+    closed = []
+
+    class Failing(FakeDevice):
+        def close(self):
+            raise RuntimeError("gone")
+
+    class Recording(FakeDevice):
+        def close(self):
+            closed.append(self)
+
+    last = Recording([])
+    try:
+        DeviceGroup(Failing([]), last).close()
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("the close error propagates")
+    assert closed == [last]

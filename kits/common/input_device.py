@@ -142,3 +142,89 @@ def _feed(controllers: RunnableController | Sequence[RunnableController], group:
     for controller, controller_inputs in zip(group, inputs, strict=True):
         if controller_inputs is not None:
             controller.receive_inputs(controller_inputs)
+
+
+class DeviceGroup:
+    """Several input devices as one, for :func:`run`, e.g. one Mobile IO for a base and another for an arm::
+
+        run([base_control, arm_control], DeviceGroup((base_device, 1), arm_device))
+
+    The devices drive the controllers in order, each as if :func:`run` gave it
+    its own share:
+
+    * a device on its own drives one controller, as in ``run(controller, device)``:
+      it is attached to that controller and returns its input;
+    * ``(device, count)`` drives the next ``count`` controllers, as in
+      ``run([...], device)``: it is attached to the list and returns a tuple
+      with one input per controller, even for a count of 1 (e.g. a
+      ``TreadyMobileIO``).
+
+    ``poll`` polls each device in turn, so give all but the first a poll
+    timeout of 0. Quit on any device ends ``run``.
+
+    :param required: A device without which no controller gets inputs: while it
+        returns no sample, neither does the group, so every controller's input
+        timeout holds it. The other devices are still polled, so a button
+        press on them isn't saved up for later.
+    """
+
+    def __init__(self, *devices: InputDevice[Any] | tuple[InputDevice[Any], int], required: InputDevice[Any] | None = None):
+        # count None: one controller, given and returning a single input
+        self.devices: list[tuple[InputDevice[Any], int | None]] = [
+            entry if isinstance(entry, tuple) else (entry, None) for entry in devices
+        ]
+        if required is not None and all(device is not required for device, _ in self.devices):
+            raise ValueError("required must be one of the group's devices")
+        self.required = required
+
+    @property
+    def quit_requested(self) -> bool:
+        return any(device.quit_requested for device, _ in self.devices)
+
+    def attach(self, controllers: Sequence[RunnableController]) -> None:
+        start = 0
+        for device, count in self.devices:
+            if count is None:
+                device.attach(controllers[start])
+                start += 1
+            else:
+                device.attach(controllers[start : start + count])
+                start += count
+
+    def start(self) -> None:
+        for device, _ in self.devices:
+            device.start()
+
+    def poll(self) -> tuple[Any, ...] | None:
+        inputs: list[Any] = []
+        required_missing = False
+        for device, count in self.devices:
+            sample = device.poll()
+            if sample is None and device is self.required:
+                required_missing = True
+            if count is None:
+                inputs.append(sample)
+            elif sample is None:
+                inputs.extend((None,) * count)
+            elif len(sample) != count:
+                raise ValueError(f"{type(device).__name__} returned {len(sample)} inputs for {count} controllers")
+            else:
+                inputs.extend(sample)
+        if required_missing or all(sample is None for sample in inputs):
+            return None
+        return tuple(inputs)
+
+    def flush(self) -> None:
+        for device, _ in self.devices:
+            device.flush()
+
+    def close(self) -> None:
+        """Close every device, even if one fails, then raise the first failure."""
+        error: BaseException | None = None
+        for device, _ in self.devices:
+            try:
+                device.close()
+            except Exception as e:  # noqa: BLE001 - the other devices must still be left safe
+                error = error or e
+        if error is not None:
+            raise error

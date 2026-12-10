@@ -36,17 +36,13 @@ def test_joystick_arm_drive_layout_has_no_arm_controls(demo):
 
 
 def test_joystick_arm_layout_controls_only_the_arm(demo):
-    from kits.tready.treaded_base_arm_joystick_control import (
-        ARM_ROTATE_SCALE,
-        ARM_WRIST_SCALE,
-        ARM_XYZ_SCALE,
-    )
+    from kits.tready.arm_jog import ARM_ROTATE_SCALE, ARM_WRIST_SCALE, ARM_XY_SCALE, ARM_Z_SCALE
 
     demo.to_arm()
     demo.tablet.axes.update({1: 0.3, 2: 0.4, 3: -1.0, 4: 1.0, 7: 0.5, 8: -0.5})
     base, arm = demo.poll()
     assert base.flippers == [0.0] * 4 and base.base_motion.x == 0 and base.base_motion.rz == 0
-    assert list(arm.delta_xyz) == pytest.approx([-0.5 * ARM_XYZ_SCALE, -0.5 * ARM_XYZ_SCALE, ARM_XYZ_SCALE])
+    assert list(arm.delta_xyz) == pytest.approx([-0.5 * ARM_XY_SCALE, -0.5 * ARM_XY_SCALE, ARM_Z_SCALE])
     assert list(arm.delta_rot_xyz) == pytest.approx([0.4 * ARM_ROTATE_SCALE, -0.3 * ARM_ROTATE_SCALE, -ARM_WRIST_SCALE])
     demo.tablet.press(b1=1)
     base, arm = demo.poll()
@@ -160,14 +156,12 @@ def test_switch_and_gripper_buttons_are_momentary(layout_name, channel):
 
 
 def test_joystick_arm_speed_limits_are_slow():
-    """A coworker reported a rapid rotation of the arm into a flipper from the rotate joystick."""
-    from kits.tready.treaded_base_arm_joystick_control import (
-        ARM_ROTATE_SCALE,
-        ARM_WRIST_SCALE,
-        ARM_XYZ_SCALE,
-    )
+    """A coworker reported a rapid rotation of the arm into a flipper from the rotate joystick. The limits are shared by
+    every Tready joystick arm demo (kits/tready/arm_jog.py), the gamepad one included."""
+    from kits.tready.arm_jog import ARM_ROTATE_SCALE, ARM_WRIST_SCALE, ARM_XY_SCALE, ARM_Z_SCALE
 
-    assert ARM_XYZ_SCALE <= 0.1 and ARM_ROTATE_SCALE <= 0.25 and ARM_WRIST_SCALE <= 0.4
+    assert ARM_XY_SCALE <= 0.1 and ARM_ROTATE_SCALE <= 0.25 and ARM_WRIST_SCALE <= 0.4
+    assert ARM_Z_SCALE == pytest.approx(0.85 * ARM_XY_SCALE), "up and down 15% slower: full speed felt too fast"
 
 
 def test_arm_home_position_is_centred():

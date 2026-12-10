@@ -18,6 +18,7 @@ from kits.arms.joystick_control_sm import ArmJoystickController, ArmJoystickInpu
 from kits.common.input_device import run
 from kits.common.mobile_io import LayoutConfig, wait_for_mobile_io
 
+from .arm_jog import jog_inputs
 from .demo_runner import LAYOUT_DIR, create_base_controller, load_config, log_dir, parse_args
 from .treaded_base import TreadyStartupState, TreadyTeleopState
 from .treaded_base_core import TreadyInputs
@@ -29,11 +30,6 @@ if typing.TYPE_CHECKING:
 
     from hebi._internal.mobile_io import MobileIO
 
-# Speed limits for the arm, per control cycle: xyz in meters, rotations in radians
-ARM_XYZ_SCALE = 0.1
-ARM_ROTATE_SCALE = 0.25
-ARM_WRIST_SCALE = 0.4
-
 ARM_BTN = 3
 TORQUE_BTN = 2
 GRIPPER_BTN = 4
@@ -43,10 +39,15 @@ QUIT_BTN = 8
 def parse_arm_controls(m: MobileIO) -> ArmJoystickInputs:
     """Parse the arm layout's controls into arm inputs"""
     axis = m.get_axis_state
-    return ArmJoystickInputs(
+    # Right joystick moves (a8 up, a7 right), Z slider (a4) raises; left joystick tilts (a2 up, a1 right), a3 twists
+    return jog_inputs(
+        forward=axis(8),
+        right=axis(7),
+        up=axis(4),
+        tilt_up=axis(2),
+        tilt_right=axis(1),
+        twist=axis(3),
         home=bool(m.get_button_state(1)),
-        delta_xyz=[ARM_XYZ_SCALE * axis(8), -ARM_XYZ_SCALE * axis(7), ARM_XYZ_SCALE * axis(4)],
-        delta_rot_xyz=[ARM_ROTATE_SCALE * axis(2), -ARM_ROTATE_SCALE * axis(1), ARM_WRIST_SCALE * axis(3)],
         gripper_toggle=m.get_button_diff(GRIPPER_BTN) == 1,
     )
 
