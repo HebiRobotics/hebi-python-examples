@@ -10,49 +10,17 @@ from scipy.spatial.transform import Rotation as R
 from test_arms import ARMS_CONFIG, check_overtorque_holds_until_cleared, imitated_arm, no_mstop, started, wait_for  # noqa: F401 - fixtures
 
 from kits.arms.pose_teleop import EngageReference, PoseInputs, base_frame_mapping, device_frame_mapping
-from kits.haptic.haptic_input import Binding, HapticBindings, HapticInputReader
+from kits.haptic.haptic_input import Binding, HandleAxis, HapticBindings, HapticInputReader
 from kits.haptic.sdf import Box, Sphere
 
 UP, PRESS, DOWN, RELEASE = ButtonState.UP, ButtonState.PRESS, ButtonState.DOWN, ButtonState.RELEASE
 
 
-def handle(floating=True, **buttons):
-    b = {f"b{i}": buttons.get(f"b{i}", UP) for i in range(1, 5)}
-    return HapticHandleState(floating, **b, a1=0.0, a2=0.0, a3=0.0, a4=0.0, a5=0.0)
-
-
-class FakeHaptic:
-    """Just enough of hebi.experimental.HapticArm: feedback freshness, pose, handle state, force commands."""
-
-    def __init__(self):
-        self.fbk = [SimpleNamespace(receive_time=0)]  # μs, as one module's Feedback: the reader checks it for new feedback
-        self.position = np.zeros(3, dtype=np.float32)
-        self.orientation = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
-        self.handle = handle()
-        self.forces = []
-        self.cleared = 0
-
-    def sample(self, h=None, xyz=None):
-        """A new feedback packet."""
-        self.fbk[0].receive_time += 1000
-        if h is not None:
-            self.handle = h
-        if xyz is not None:
-            self.position = np.asarray(xyz, dtype=np.float32)
-
-    def get_handle_state(self):
-        return self.handle
-
-    def set_force_feedback(self, force, frame=None):
-        self.forces.append(np.array(force))
-
-    def clear_force_feedback(self):
-        self.cleared += 1
-
-
-@pytest.fixture
-def haptic():
-    return FakeHaptic()
+def handle(floating=True, **controls):
+    """Handle state with the given buttons (default up) and axes in volts (default 0)."""
+    b = {f"b{i}": controls.get(f"b{i}", UP) for i in range(1, 5)}
+    a = {f"a{i}": controls.get(f"a{i}", 0.0) for i in range(1, 6)}
+    return HapticHandleState(floating, **b, **a)
 
 
 # ---------------------------------------------------------------- bindings and reader
@@ -79,6 +47,30 @@ def test_bad_bindings_are_rejected(bad):
 def test_unknown_action_is_rejected():
     with pytest.raises(ValueError):
         HapticBindings.from_config({"stow": "b1:press"})
+
+
+def test_handle_axes_read_volts_from_the_centre_reversed_clamped_and_nan_as_zero():
+    h = handle(a1=5.0, a2=0.0, a3=float("nan"), a4=7.0, a5=2.5)
+    assert HandleAxis.from_config("a1").read(h) == 1.0
+    assert HandleAxis.from_config("-a1").read(h) == -1.0
+    assert HandleAxis.from_config("a2").read(h) == -1.0
+    assert HandleAxis.from_config("-a3").read(h) == 0.0, "a handle without that axis reports NaN"
+    assert HandleAxis.from_config("a4").read(h) == 1.0, "clamped to [-1, 1]"
+    assert HandleAxis.from_config("a5").read(h) == 0.0, "at rest"
+    for bad in ("a6", "b1", "--a1", "a"):
+        with pytest.raises(ValueError):
+            HandleAxis.from_config(bad)
+
+
+def test_handle_axes_ignore_a_stick_resting_off_centre_and_start_from_zero_past_the_deadzone():
+    axis = HandleAxis.from_config("a1")
+    assert axis.read(handle(a1=2.7)) == 0.0 and axis.read(handle(a1=2.3)) == 0.0, "within 10% of the centre"
+    assert axis.read(handle(a1=2.5 + 0.55 * 2.5)) == pytest.approx(0.5), "halfway between the deadzone and the end"
+    assert axis.read(handle(a1=2.5 - 0.55 * 2.5)) == pytest.approx(-0.5)
+    assert HandleAxis.from_config("a1", center=1.65, span=1.65, deadzone=0.0).read(handle(a1=3.3)) == 1.0, "a 3.3 V pin"
+    for bad in ({"span": 0.0}, {"span": -1.0}, {"deadzone": 1.0}, {"deadzone": -0.1}):
+        with pytest.raises(ValueError):
+            HandleAxis.from_config("a1", **bad)
 
 
 def test_reader_skips_stale_feedback(haptic):

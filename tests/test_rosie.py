@@ -1,4 +1,4 @@
-"""Rosie (kits/rosie/rosie_arm_io_control.py): the omni base against imitated wheels, and its phone with a fake."""
+"""Rosie (kits/rosie/rosie_base.py, rosie_arm_io_control.py): the omni base against imitated wheels, and its phone with a fake."""
 
 import functools
 import time
@@ -12,13 +12,8 @@ from kits.bases.omni_base import ChassisVelocity, OmniBase
 from kits.common.input_device import InputDevice, run
 from kits.common.mobile_io import compose_layout
 from kits.common.state_machine import DisconnectedState
-from kits.rosie.rosie_arm_io_control import (
-    LAYOUT_DIR,
-    RosieBaseController,
-    RosieBaseFaultState,
-    RosieDriveState,
-    rosie_mobile_io,
-)
+from kits.rosie.rosie_arm_io_control import LAYOUT_DIR, rosie_mobile_io
+from kits.rosie.rosie_base import RosieBaseController, RosieBaseFaultState, RosieDriveState
 
 
 @pytest.fixture

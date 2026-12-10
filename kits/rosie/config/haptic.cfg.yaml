@@ -1,0 +1,32 @@
+# HEBI haptic arm driving Rosie (PLACEHOLDER: set family/name, and check the buttons and axes for your device).
+# Read by hebi.experimental.HapticArm.from_config plus the demos; this is not a robot config.
+# Use with: python -m kits.rosie.rosie_haptic_control rosie-t.cfg.yaml haptic.cfg.yaml
+
+family: HEBI        # placeholder
+name: haptic        # placeholder (HapticArm's default name)
+feedback_frequency: 300 # [Hz]
+command_lifetime: 0.25  # [s]
+
+# Optional demo settings (see kits/haptic/haptic_teleop.py)
+teleop_frequency: 100        # [Hz] how often the handle is read
+ffbk_stiffness_N_per_m: 100  # spring on the arm's tracking error, felt on the handle
+
+# The arm follows the handle's position; see kits/haptic/haptic_input.py for the bindings.
+buttons:
+  home: b1:press        # home the arm (from idle or while tracking); also clears an overtorque fault
+  teleop: b2:toggle     # each press starts/stops the arm following the handle (only while floating)
+  gripper: b3:toggle    # each press opens/closes the gripper
+  # b4 is not bound: on this handle it toggles floating (the arm only follows the handle while floating)
+  # quit: ...           # end the demo (Ctrl+C otherwise); no button is free for it
+
+# The base follows the handle's joystick (a1 forward/back, a2 sideways) and slider (a5, rotation).
+# Each is "a1".."a5", or "-aN" to reverse it. The pins read volts: center at rest, center +/- span
+# at the ends, and nothing moves within deadzone (a fraction of span) of the centre.
+# Unset or NaN axes read 0. See HandleAxis in kits/haptic/haptic_input.py and OmniBaseAxes in kits/rosie/rosie_haptic_control.py.
+base_axes:
+  center: 2.5   # [V] at rest (spring-centred)
+  span: 2.5     # [V] from the centre to either end
+  deadzone: 0.1 # fraction of span
+  forward: a1   # + drives forward
+  left: -a2     # + drives left
+  ccw: a5       # + turns counterclockwise, seen from above

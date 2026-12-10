@@ -1,12 +1,12 @@
+"""Rosie driven from a phone running Mobile IO: the pads drive the base, and AR tracking the arm, if there is one.
+
+python -m kits.rosie.rosie_arm_io_control rosie-t.cfg.yaml
+"""
+
 from __future__ import annotations
 
-import os
 import sys
-import time
 import typing
-import warnings
-from dataclasses import dataclass
-from pathlib import Path
 
 import hebi
 
@@ -22,62 +22,20 @@ from kits.arms.pose_teleop import (
 from kits.common.config import add_config_argument, config_arg_parser, load_config
 from kits.common.input_device import run
 from kits.common.mobile_io import MobileIODevice, wait_for_mobile_io
-from kits.common.state_machine import Controller, ControllerState, wait_for
 
-from ..bases.omni_base import ChassisVelocity, OmniBase
-from .rosie_utils import setup_arm, setup_base
+from .rosie_base import CONFIG_DIR, LOG_DIR, chassis_velocity, find_rosie
 
 if typing.TYPE_CHECKING:
     from collections.abc import Callable
 
     from hebi._internal.mobile_io import MobileIO
 
-
-@dataclass(eq=False)
-class RosieDriveState(ControllerState["RosieBaseController"]):
-    """Drives the base from the phone: each sample ramps it to that velocity, and back to a stop if no more come."""
-
-    def receive_inputs(self, t_now, inputs: ChassisVelocity, **kwargs):
-        self.controller.base.build_smooth_velocity_trajectory(inputs.x, inputs.y, inputs.rz, t_now)
-
-
-@dataclass(eq=False)
-class RosieBaseFaultState(ControllerState["RosieBaseController"]):
-    """M-stop: drop the trajectory, so nothing is driven to on release. Driving resumes once it's released."""
-
-    def on_enter(self, from_state, **kwargs):
-        self.controller.base.clear_motion()
-
-
-@dataclass(eq=False)
-class RosieBaseExitState(ControllerState["RosieBaseController"]):
-    """Stop the wheels. ``Controller.stop`` then stops the base's thread, which commands them to stop once more."""
-
-    def on_enter(self, from_state, **kwargs):
-        self.controller.base.clear_motion()
-
-
-class RosieBaseController(Controller["OmniBase", ChassisVelocity]):
-    """Rosie's omni base on its own thread, driven by ``ChassisVelocity`` samples.
-
-    Nothing moves until the first sample. Without samples for ``input_timeout`` the base ramps to a stop.
-    """
-
-    def __init__(self, base: OmniBase, *, input_timeout: float | None = 1.0):
-        super().__init__(base, RosieDriveState, RosieBaseFaultState, RosieBaseExitState, input_timeout=input_timeout, name="Base")
-
-    @property
-    def base(self) -> OmniBase:
-        return self.manager
-
-    def on_disconnect(self):
-        # A wheel position hold would fight anyone pushing the base: ramp the chassis to a stop instead
-        self.base.build_smooth_velocity_trajectory(0.0, 0.0, 0.0, time.time())
+    from kits.bases.omni_base import ChassisVelocity
 
 
 # Mobile IO layout: config/layouts/rosie.json, or rosie_base.json without an arm.
 # The arm buttons are the AR arm demo's (ar_control_sm.py).
-LAYOUT_DIR = Path(__file__).parent / "config" / "layouts"
+LAYOUT_DIR = CONFIG_DIR / "layouts"
 RESET_POSE_BTN = 1
 ARM_LOCK_BTN = 5
 GRIPPER_CLOSE_BTN = 7
@@ -90,11 +48,7 @@ TURN_JOY = 7  # Right Pad Left/Right
 
 def base_inputs(m: MobileIO) -> ChassisVelocity:
     """The left pad translates the base and the right pad turns it."""
-    return ChassisVelocity(
-        pow(m.get_axis_state(FORWARD_JOY), 3),
-        pow(-m.get_axis_state(SIDE_JOY), 3),
-        pow(-m.get_axis_state(TURN_JOY), 3) * 2,
-    )
+    return chassis_velocity(m.get_axis_state(FORWARD_JOY), -m.get_axis_state(SIDE_JOY), -m.get_axis_state(TURN_JOY))
 
 
 def arm_parser() -> Callable[[MobileIO], tuple[ChassisVelocity, PoseInputs]]:
@@ -153,28 +107,18 @@ def rosie_mobile_io(m: MobileIO, arm_control: PoseTeleopController | None) -> Mo
 
 
 if __name__ == "__main__":
-    config_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config")
-    parser = config_arg_parser("Rosie: omni base + AR-controlled arm", config_dir)
+    parser = config_arg_parser("Rosie: omni base + AR-controlled arm", CONFIG_DIR)
     add_config_argument(parser, "config", "Rosie config, e.g. rosie-t.cfg.yaml")
     args = parser.parse_args()
-    cfg = load_config(args.config, config_dir)
-    family = cfg.families[0]
+    cfg = load_config(args.config, CONFIG_DIR)
     lookup = hebi.Lookup()
 
     # Find all hardware before anything starts moving
-    m = wait_for_mobile_io(lookup, family)
-    base_control = RosieBaseController(setup_base(lookup, family))
+    m = wait_for_mobile_io(lookup, cfg.families[0])
+    controllers = find_rosie(
+        cfg, lookup, lambda arm, gripper: PoseTeleopController.from_config(arm, cfg, gripper, mapping=device_frame_mapping)
+    )
+    device = rosie_mobile_io(m, controllers[1] if len(controllers) > 1 else None)
 
-    arm, gripper = setup_arm(cfg, lookup)
-    if arm is None:
-        warnings.warn("Could not find arm! Continuing without...", stacklevel=1)
-        arm_control = None
-        controllers = [base_control]
-    else:
-        wait_for(lambda: arm.update() or None, "feedback from the arm")
-        arm_control = PoseTeleopController.from_config(arm, cfg, gripper, mapping=device_frame_mapping)
-        controllers = [base_control, arm_control]
-    device = rosie_mobile_io(m, arm_control)
-
-    run(controllers, device, log_dir=os.path.join(os.path.dirname(__file__), "logs"))
+    run(controllers, device, log_dir=LOG_DIR)
     sys.exit(0)
