@@ -31,13 +31,15 @@ import hebi
 from kits.common.config import add_config_argument, config_arg_parser
 from kits.common.config import load_config as common_load_config
 
-from .treaded_base import TreadyInitialState
+from .treaded_base import TreadyInitialState, TreadyStartupState, TreadyTeleopState
 from .treaded_base_core import TreadedBase, TreadedBaseController, TreadyEStopState, TreadyExitState
+from .tready_mobile_io import TreadyMobileIO, update_drive_mode, update_startup_mode
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from hebi._internal.lookup import Lookup
+    from hebi._internal.mobile_io import MobileIO
 
 KITS_DIR = Path(__file__).absolute().parent.parent
 CONFIG_DIR = KITS_DIR / "tready" / "config"
@@ -88,4 +90,20 @@ def create_base_controller(cfg: hebi.config.HebiConfig, lookup: Lookup) -> Tread
         TreadyExitState,
         max_base_speed=cfg.user_data["max_base_speed"],
         name="Base",
+    )
+
+
+def drive_mobile_io(m: MobileIO, quit_button: int = 8) -> TreadyMobileIO:
+    """The Mobile IO for a base with no payload on it: the startup layout, then the drive layout.
+
+    It drives the base alone, and returns a 1-tuple like every ``TreadyMobileIO``: in a
+    :class:`~kits.common.input_device.DeviceGroup`, give it as ``(device, 1)``.
+    """
+    return TreadyMobileIO(
+        m,
+        {
+            TreadyStartupState: (LAYOUT_DIR / "TreadwardStartupController.json", update_startup_mode),
+            TreadyTeleopState: (LAYOUT_DIR / "TreadwardDriveController.json", update_drive_mode),
+        },
+        quit_button=quit_button,
     )
