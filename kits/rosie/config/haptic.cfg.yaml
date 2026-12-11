@@ -10,6 +10,8 @@ command_lifetime: 0.25  # [s]
 # Optional demo settings (see kits/haptic/haptic_teleop.py)
 teleop_frequency: 100        # [Hz] how often the handle is read
 ffbk_stiffness_N_per_m: 100  # spring on the arm's tracking error, felt on the handle
+# xyz_scale: 1.0             # handle-to-arm motion, a number or [x, y, z]; default 1:1
+                             # (the Rosie config's xyz_scale is for the phone and is not used here)
 
 # The arm follows the handle's position; see kits/haptic/haptic_input.py for the bindings.
 buttons:

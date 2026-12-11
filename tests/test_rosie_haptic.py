@@ -147,3 +147,41 @@ def test_main_reads_the_axes_from_the_haptic_config_and_drives_without_an_arm(mo
     device = calls["device"]
     assert device.pose_device is pose_device
     assert device.axes == OmniBaseAxes.from_config({"forward": "a1", "left": "-a2", "ccw": "a5"})
+
+
+def arm_controller_kwargs(monkeypatch, argv):
+    """The keywords main passes to create_arm_controller, with a found (fake) arm."""
+    import kits.rosie.rosie_base as rosie
+    import kits.rosie.rosie_haptic_control as demo
+
+    calls = {}
+    monkeypatch.setattr(demo.hebi, "Lookup", lambda: "lookup")
+    monkeypatch.setattr(demo, "open_haptic_device", lambda path, lookup, obstacles: SimpleNamespace())
+    monkeypatch.setattr(rosie, "setup_base", lambda lookup, family: None)
+    monkeypatch.setattr(rosie, "RosieBaseController", lambda wheels: "base control")
+    monkeypatch.setattr(rosie, "setup_arm", lambda cfg, lookup: (SimpleNamespace(update=lambda: True), None))
+    monkeypatch.setattr(demo, "create_arm_controller", lambda arm, cfg, gripper, **kwargs: calls.update(cfg=cfg, kwargs=kwargs))
+    monkeypatch.setattr(demo, "run", lambda controllers, device, log_dir: None)
+    main(argv)
+    return calls["cfg"], calls["kwargs"]
+
+
+def test_main_moves_the_arm_one_to_one_with_the_haptic_trajectory_duration(monkeypatch):
+    """Rosie's config scales the phone's motion down (xyz_scale) and slows its trajectories (delay_time);
+    neither should apply to the haptic handle."""
+    cfg, kwargs = arm_controller_kwargs(monkeypatch, ["rosie-t.cfg.yaml", "haptic.cfg.yaml"])
+
+    assert cfg.user_data["xyz_scale"] != [1.0, 1.0, 1.0] and cfg.user_data["delay_time"] != 0.25, "the phone settings this overrides"
+    assert kwargs["xyz_scale"] == 1.0
+    assert kwargs["traj_duration"] == 0.25
+
+
+def test_main_takes_the_handle_scale_from_the_haptic_config(monkeypatch, tmp_path):
+    haptic_cfg = yaml.safe_load((CONFIG_DIR / "haptic.cfg.yaml").read_text())
+    haptic_cfg["xyz_scale"] = [2.0, 2.0, 1.0]
+    path = tmp_path / "haptic.cfg.yaml"
+    path.write_text(yaml.safe_dump(haptic_cfg))
+
+    _, kwargs = arm_controller_kwargs(monkeypatch, ["rosie-t.cfg.yaml", str(path)])
+
+    assert kwargs["xyz_scale"] == [2.0, 2.0, 1.0]

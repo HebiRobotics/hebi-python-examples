@@ -13,6 +13,11 @@ config; see ``config/haptic.cfg.yaml``). They are read on every sample, whether
 or not the arm is tracking. The base ramps to a stop when they return to the
 middle, and when the haptic stops sending feedback.
 
+The handle moves the arm one-to-one, whatever ``xyz_scale`` the Rosie
+config sets for the phone demo; the haptic config can set its own
+``xyz_scale`` (a number, or one per axis). The arm follows the handle with
+the haptic demo's 0.25 s trajectories, not the config's ``delay_time``.
+
 Without an arm (its modules not found), the haptic drives the base alone.
 """
 
@@ -42,6 +47,10 @@ if TYPE_CHECKING:
     from kits.arms.pose_teleop import PoseInputs
     from kits.bases.omni_base import ChassisVelocity
     from kits.haptic.haptic_teleop import HapticPoseDevice
+
+
+# Seconds: the haptic demo's trajectory duration (see kits/haptic/haptic_teleop.py)
+HAPTIC_TRAJ_DURATION = 0.25
 
 
 @dataclass(frozen=True)
@@ -124,13 +133,26 @@ def main(argv: Sequence[str] | None = None):
 
     cfg = load_config(args.config, CONFIG_DIR)
     haptic_path = find_config(args.haptic, CONFIG_DIR, HAPTIC_CONFIG_DIR)
-    axes = OmniBaseAxes.from_config((yaml.safe_load(haptic_path.read_text()) or {}).get("base_axes"))
+    haptic_cfg = yaml.safe_load(haptic_path.read_text()) or {}
+    axes = OmniBaseAxes.from_config(haptic_cfg.get("base_axes"))
     limits, obstacles = load_workspace(str(find_config(args.workspace, CONFIG_DIR, HAPTIC_CONFIG_DIR)) if args.workspace else None)
     lookup = hebi.Lookup()
 
     # Find all hardware before anything starts moving
     pose_device = open_haptic_device(haptic_path, lookup, obstacles)
-    controllers = find_rosie(cfg, lookup, lambda arm, gripper: create_arm_controller(arm, cfg, gripper, workspace_limits=limits))
+    # The Rosie config's xyz_scale and delay_time are for the phone, so the haptic's override them
+    controllers = find_rosie(
+        cfg,
+        lookup,
+        lambda arm, gripper: create_arm_controller(
+            arm,
+            cfg,
+            gripper,
+            workspace_limits=limits,
+            xyz_scale=haptic_cfg.get("xyz_scale", 1.0),
+            traj_duration=HAPTIC_TRAJ_DURATION,
+        ),
+    )
 
     run(controllers, RosieHapticDevice(pose_device, axes), log_dir=LOG_DIR)
 
