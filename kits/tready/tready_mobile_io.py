@@ -121,11 +121,9 @@ class TreadyMobileIO(MobileIODevice[tuple]):
         self.set_status(msg, color, line="Base")
 
     def update_torque_mode(self, controller: TreadedBaseController, state: ControllerState):
-        """Queue the torque-mode slider labels while in compliant flipper mode.
+        """Queue the torque-mode slider labels while in compliant flipper mode, when they differ from those last queued.
 
-        Compares against the labels last queued instead of using
-        ``state.torque_labels_changed``: that flag is set per input on the main
-        thread, so two inputs between control ticks would hide a change.
+        Compared here, on the control thread, so a change is never missed however many inputs arrive between ticks.
         """
         if not isinstance(state, TreadyCompliantFlippersState):
             self._last_torque_labels = None
@@ -210,11 +208,8 @@ def parse_flippers(m: MobileIO, height_up_btn: int, height_down_btn: int, slider
 
 
 def torque_inputs(m: MobileIO, torque_btn: int) -> dict[str, bool]:
-    """The ``torque_mode`` / ``torque_toggle`` fields of ``TreadyInputs``."""
-    return {
-        "torque_mode": bool(m.get_button_state(torque_btn)),
-        "torque_toggle": m.get_button_diff(torque_btn) != 0,
-    }
+    """The ``torque_mode`` field of ``TreadyInputs``."""
+    return {"torque_mode": bool(m.get_button_state(torque_btn))}
 
 
 def update_startup_mode(m: MobileIO):

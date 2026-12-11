@@ -240,7 +240,6 @@ class TreadyCompliantFlippersState(_ResumeToTeleop, ControllerState):
             "Roll:",
             "Pitch:",
         ]
-        self.torque_labels_changed = True
 
     def receive_inputs(self, t_now: float, tready_input: TreadyInputs, **kwargs):
         if self.requested is not None:
@@ -282,14 +281,12 @@ class TreadyCompliantFlippersState(_ResumeToTeleop, ControllerState):
 
         self.controller.base.set_flipper_torque(flipper_efforts)
 
-        self.prev_torque_labels = self.torque_labels
         self.torque_labels = [
             f"Max\nEff:\n{np.round(torque_max, 2)}",
             f"Torque\nAngle:\n{np.round(target_flipper_angle, 2)}",
             f"Roll:\n{np.round(roll_slider)}",
             f"Pitch:\n{np.round(pitch_slider)}",
         ]
-        self.torque_labels_changed = self.prev_torque_labels != self.torque_labels
 
         self.controller.drive(tready_input)
 

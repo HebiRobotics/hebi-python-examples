@@ -110,7 +110,6 @@ class TreadyInputs:
     flippers: list[float] = field(default_factory=lambda: [0.0, 0.0, 0.0, 0.0])
     align_flippers: bool = False
     torque_mode: bool = False
-    torque_toggle: bool = False
     deploy: bool = False
     deploy_safe: bool = True
     stow: bool = False

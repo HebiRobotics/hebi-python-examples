@@ -17,7 +17,7 @@ def test_joystick_arm_torque_button_reaches_base_inputs(demo):
     demo.poll()
     demo.tablet.press(b2=1)
     base, arm = demo.poll()
-    assert base.torque_mode and base.torque_toggle
+    assert base.torque_mode
     # Torque mode puts roll/pitch/etc on sliders 3-6: they must not drive the arm
     demo.tablet.axes.update({3: 1.0, 4: 1.0, 5: 1.0, 6: 1.0})
     _, arm = demo.poll()
