@@ -34,13 +34,18 @@ def test_add_waypoint_always_has_t():
 
 
 def test_double_shoulder_mirror_group_name():
-    """A6: `group_name: [J2B_shoulder1"]` parsed as the name 'J2B_shoulder1"' (stray quote)."""
+    """A6: `group_name: [J2B_shoulder1"]` parsed as the name 'J2B_shoulder1"' (stray quote).
+
+    Each double shoulder is a mirrored DoubledJoint, not DoubledJointMirror: the older name hebi-py keeps as an alias.
+    """
     bad = {}
     for path in sorted((KITS / "arms" / "config").glob("*.cfg.yaml")):
         cfg = hebi.config.load_config(str(path))
         for plugin in cfg.plugins or []:
-            if plugin.get("type") == "DoubledJointMirror" and plugin.get("group_name") != ["J2B_shoulder1"]:
-                bad[path.name] = plugin.get("group_name")
+            if plugin.get("type") == "DoubledJointMirror":
+                bad[path.name] = "DoubledJointMirror"
+            elif plugin.get("type") == "DoubledJoint" and (plugin.get("group_name"), plugin.get("mirror")) != (["J2B_shoulder1"], True):
+                bad[path.name] = (plugin.get("group_name"), plugin.get("mirror"))
     assert not bad
 
 
@@ -107,3 +112,19 @@ def test_ar_arm_demo_works_with_older_scipy():
     ]:
         tree = ast.parse((KITS / path).read_text())
         assert not any(isinstance(n, ast.keyword) and n.arg == "scalar_first" for n in ast.walk(tree)), path
+
+
+def test_doubled_joint_is_built_by_keyword():
+    """DoubledJoint (and its DoubledJointMirror alias) takes only keyword arguments in hebi-py 2.16.4:
+    `DoubledJointMirror(1, mirror_group)` raised TypeError in the advanced MAPS demos. (The Tready MAPS demo in kits
+    made the same call until it was rewritten.)"""
+    positional = []
+    for path in sorted((REPO_ROOT / "advanced").rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if (
+                isinstance(node, ast.Call)
+                and getattr(node.func, "attr", getattr(node.func, "id", None)) in ("DoubledJoint", "DoubledJointMirror")
+                and node.args
+            ):
+                positional.append(f"{path.relative_to(REPO_ROOT)}:{node.lineno}")
+    assert not positional

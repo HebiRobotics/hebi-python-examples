@@ -4,7 +4,7 @@ import hebi
 from time import time, sleep
 from hebi_util import load_config_from_args, wait_for_mobile_io
 
-# A double shoulder arm config, whose DoubledJointMirror plugin drives the second shoulder actuator
+# A double shoulder arm config, whose DoubledJoint plugin drives the second shoulder actuator
 example_config = load_config_from_args("Teach a double shoulder arm waypoints by hand, then play them back", "A-2099-07.cfg.yaml")
 
 # Set up to find actuators on the network

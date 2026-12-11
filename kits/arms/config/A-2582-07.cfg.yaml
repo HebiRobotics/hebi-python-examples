@@ -32,8 +32,9 @@ plugins:
     ramp_time: 5
 
   - name: 'DoubleShoulder'
-    type: DoubledJointMirror
+    type: DoubledJoint
     enabled: true
     group_family: ["Arm"]
     group_name: ["J2B_shoulder1"]
     index: 1
+    mirror: true
