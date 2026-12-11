@@ -128,8 +128,11 @@ class MobileIODevice(InputDevice[I]):
     ``LayoutConfig``.
 
     The quit button is read on every sample, on every layout, and ends
-    ``run``. Each other sample goes to the active layout's parser, except
-    while a layout is unconfirmed or a sample is missing one of its axes; the
+    ``run``. Until the Mobile IO has confirmed the first layout, the device
+    returns no inputs at all, so no controller acts on them before the
+    operator has seen the controls (their input timeouts hold them). After
+    that, each other sample goes to the active layout's parser, except while
+    a new layout is unconfirmed or a sample is missing one of its axes; the
     device then returns ``idle_inputs``: inputs that cause no motion or other
     change (``None`` sends nothing).
 
@@ -327,8 +330,8 @@ class MobileIODevice(InputDevice[I]):
     def poll(self, timeout_ms: float | None = None) -> I | None:
         """Send pending UI changes, then read one Mobile IO sample.
 
-        Returns ``None`` if no sample arrived within ``timeout_ms`` (default: the device's), or on Quit. While the
-        parser mustn't run, returns the idle inputs.
+        Returns ``None`` if no sample arrived within ``timeout_ms`` (default: the device's), on Quit, or before the
+        first layout is confirmed. While the parser mustn't run after that, returns the idle inputs.
         """
         self.flush()
         m = self.m
@@ -354,5 +357,5 @@ class MobileIODevice(InputDevice[I]):
         return layout_config.parser(m)
 
     def _idle_inputs(self) -> I | None:
-        """Inputs to return while the parser mustn't run."""
-        return self.idle_inputs
+        """Inputs to return while the parser mustn't run: none before the first layout is confirmed."""
+        return None if self.active_key is None else self.idle_inputs

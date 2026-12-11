@@ -54,10 +54,9 @@ class TreadyMobileIO(MobileIODevice[tuple]):
 
     :param demo_config: Maps a state class (shown when entering that state) or a ``MobileIOModes`` member (shown when a
         layout config's ``switch`` returns it) to a ``LayoutConfig``.
-    :param other_idle_inputs: One entry for each controller after the base: inputs that cause no motion or other change,
-        sent while the parser mustn't run.
-
-    The other options are the common device's.
+    :param other_idle_inputs: One entry for each controller after the base: inputs that cause no motion or other change.
+        With an idle ``TreadyInputs()`` for the base, they are the device's ``idle_inputs``.
+    :param options: The common device's other options; ``quit_button`` is required.
     """
 
     CHARGE_NOW_VOLTAGE = 31.0  # [V]
@@ -68,13 +67,10 @@ class TreadyMobileIO(MobileIODevice[tuple]):
         mobile_io: MobileIO,
         demo_config: Mapping[type[ControllerState] | MobileIOModes, LayoutConfig],
         *,
-        quit_button: int,
         other_idle_inputs: tuple = (),
-        alternates: Mapping[type[ControllerState], tuple] | None = None,
-        timeout_ms: float = 100.0,
+        **options: Any,
     ):
-        super().__init__(mobile_io, demo_config, quit_button=quit_button, alternates=alternates, timeout_ms=timeout_ms)
-        self.other_idle_inputs = tuple(other_idle_inputs)
+        super().__init__(mobile_io, demo_config, idle_inputs=(TreadyInputs(), *other_idle_inputs), **options)
         self._status_lines.update(Base="", Payload="")  # in this order, below the battery
         # Shared between threads: guard with _lock
         self.voltage = 0.0
@@ -165,12 +161,6 @@ class TreadyMobileIO(MobileIODevice[tuple]):
         else:
             battery = f"Battery: {voltage:.2f}V"
         return f"{battery}\n{text}" if text else battery, color
-
-    def _idle_inputs(self) -> tuple | None:
-        # No base input before the first layout is confirmed: it would end startup before the operator has seen anything
-        base = None if self.active_key is None else TreadyInputs()
-        held = (base, *self.other_idle_inputs)
-        return None if all(inputs is None for inputs in held) else held
 
 
 # ----------------------------------------------------------------------

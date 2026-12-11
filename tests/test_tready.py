@@ -452,6 +452,35 @@ def test_quit_is_the_demos_button(tmp_path):
     assert device.poll(0.0) is None and device.quit_requested
 
 
+def test_no_controller_gets_inputs_until_the_first_layout_is_confirmed(tmp_path):
+    """Before the first layout is confirmed, nothing is sent, payloads included; a later unconfirmed layout sends idle inputs."""
+    from kits.tready import tready_mobile_io as mm
+    from kits.tready.treaded_base import TreadyTeleopState
+    from kits.tready.treaded_base_core import TreadyInputs
+
+    tablet = FakeTablet()
+    tablet.confirms = False
+    layout = copy_layout(tmp_path, "drive.json", "TreadwardDriveController.json")
+    device = mm.TreadyMobileIO(
+        tablet.m,
+        {TreadyTeleopState: LayoutConfig(layout, lambda m: ("base", "arm"))},
+        quit_button=8,
+        other_idle_inputs=("arm idle",),
+    )
+    assert device.poll(0.0) is None, "no layout chosen yet"
+    device.base_transition_handler(SimpleNamespace(), object.__new__(TreadyTeleopState))
+    assert device.poll(0.0) is None, "the first layout is sent but not confirmed"
+
+    tablet.confirms = True
+    device._retry_at = 0.0
+    assert device.poll(0.0) == ("base", "arm")
+
+    tablet.confirms = False
+    device.base_transition_handler(SimpleNamespace(), object.__new__(TreadyTeleopState))
+    base, arm = device.poll(0.0)
+    assert isinstance(base, TreadyInputs) and arm == "arm idle", "after the first layout, an unconfirmed one sends idle inputs"
+
+
 def test_tready_mobile_io_status_is_the_battery_then_the_base_and_payload_lines(
     tmp_path,
 ):

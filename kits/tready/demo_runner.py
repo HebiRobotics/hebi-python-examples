@@ -14,8 +14,9 @@ Mobile IO sample into one input per controller, and a list of controllers
     base_control = create_base_controller(cfg, lookup)
     ...
 
-    # 2. Wire up the UI, then 3. start and run. Quit works on every layout. While the parsers mustn't run (a layout is
-    # unconfirmed), the device sends inputs that cause no motion: other_idle_inputs for the controllers after the base.
+    # 2. Wire up the UI, then 3. start and run. Quit works on every layout. The device sends no inputs until the first
+    # layout is confirmed. After that, while the parsers mustn't run (a new layout is unconfirmed), it sends inputs that
+    # cause no motion: other_idle_inputs for the controllers after the base.
     device = TreadyMobileIO(m, {...}, quit_button=8, other_idle_inputs=(...))
     run([base_control, ...], device, log_dir=log_dir(args))
 """
