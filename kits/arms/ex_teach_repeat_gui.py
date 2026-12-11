@@ -11,7 +11,6 @@ import numpy as np
 from tkinter import *  # Tkinter is the built in PYTHON Animation Program
 from time import sleep
 from hebi import arm as arm_api
-from hebi.util import create_mobile_io
 from hebi_util import load_config_from_args
 
 
@@ -54,10 +53,6 @@ def init(data: DataStruct):
 
     data.buttonPress = np.zeros((len(data.buttonList), 1))
 
-    # Sizing values for the buttons
-    data.buttonwidth = 150
-    data.buttonheight = 75
-
     data.buttonPos = createButtonPos(data)
 
     # Initializing list to keep track of waypoints
@@ -82,14 +77,10 @@ def run(width, height):
         redrawAllWrapper(canvas, data)
 
     def timerFiredWrapper(canvas: Canvas, data: DataStruct):
-        abort_flag = timerFired(data)
-        if abort_flag == True:
-            print("Timer Fire Wrapper Abort")
+        timerFired(data)
         redrawAllWrapper(canvas, data)
         # pause, then call timerFired again
         canvas.after(data.timerDelay, timerFiredWrapper, canvas, data)
-        # Set up data and call init
-        return abort_flag
 
     data = DataStruct()
     data.width = width
@@ -103,9 +94,7 @@ def run(width, height):
 
     root.bind("<Button-1>", lambda event: mousePressedWrapper(event, canvas, data))
     root.bind("<Key>", lambda event: keyPressedWrapper(event, canvas, data))
-    abort_flag = timerFiredWrapper(canvas, data)
-    if abort_flag == True:
-        root.destroy()
+    timerFiredWrapper(canvas, data)
     # and launch the app
     # Adjust size
     root.geometry("800x600")
@@ -149,31 +138,14 @@ if __name__ == "__main__":
     gripper.load_gains(cfg.gains['gripper'])
     arm.set_end_effector(gripper)
 
-    # Create mobileIO object
-    """
-    phone_name = "mobileIO"
-    print('Waiting for Mobile IO device to come online...')
-    m = create_mobile_io(lookup, arm_family, phone_name)
-    if m is None:
-      raise RuntimeError("Could not find Mobile IO device")
-    m.set_led_color("blue") # as we start in grav comp
-    m.clear_text() # Clear any garbage on screen
-    m.update()
-    """
-
-    # Demo Variables
-    abort_flag = False
-    pending_goal = False
-    run_mode = "training"
     goal = arm_api.Goal(arm.size)
 
-    # Printing Instructions
+    # Printing Instructions: the buttons are in the GUI window
     instructions = """B1 - Add waypoint (stop)
     B2 - Add waypoint (stop) and toggle the gripper
     B3 - Add waypoint (flow)
     B5 - Toggle training/playback
     B6 - Clear waypoints
-    A3 - Up/down for longer/shorter time to waypoint
     B8 - Quit
     """
     print(instructions)
@@ -220,7 +192,6 @@ if __name__ == "__main__":
         if data.buttonPress[5] == 1:  # "ToOn"
             print("Shutting Down the Program")
             data.buttonColors[5] = "blue"
-            abort_flag = True
             quit()
 
         # Keep Button 5 as blue when the code is in playback mode
@@ -275,7 +246,7 @@ if __name__ == "__main__":
             if data.buttonPress[4] == 1:  # "ToOn"
                 print("Waypoints cleared")
                 goal.clear()
-                data.goal = np.zeros((1, 3), dtype=np.float64)
+                data.goal = np.empty((0, 3), dtype=np.float64)
                 data.time = np.array([])
                 data.gripper = np.array([])
                 data.buttonColors[4] = "blue"
@@ -290,7 +261,7 @@ if __name__ == "__main__":
             # replay through the path again once the goal has been reached
             if arm.at_goal:
                 arm.set_goal(goal)
-        data.buttonPress = np.zeros((data.buttonRows, 1))  # Reset the buttonClick
+        data.buttonPress = np.zeros((len(data.buttonList), 1))  # Reset the buttonClick
         arm.send()
 
     def drawText(canvas: Canvas, data: DataStruct):
