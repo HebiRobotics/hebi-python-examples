@@ -6,7 +6,7 @@ import copy
 import json
 import sys
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic, sleep
@@ -15,8 +15,10 @@ from typing import TYPE_CHECKING, Any, Generic, TypeVar
 import numpy as np
 from hebi.util import create_mobile_io
 
+from kits.common.input_device import as_controller_list
+
 if TYPE_CHECKING:
-    from collections.abc import Callable, Hashable
+    from collections.abc import Callable, Hashable, Sequence
 
     import hebi
     from hebi._internal.mobile_io import MobileIO
@@ -192,7 +194,7 @@ class MobileIODevice(Generic[I]):
         """Add ``layout_transition_handler`` to the controller, or to each in a sequence, if layouts follow states."""
         if not any(isinstance(key, type) for key in self.layout_configs):
             return
-        for controller in controllers if isinstance(controllers, Sequence) else [controllers]:
+        for controller in as_controller_list(controllers):
             controller.add_transition_handler(self.layout_transition_handler)
 
     def start(self):

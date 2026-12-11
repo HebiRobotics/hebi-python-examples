@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
 from enum import Enum, auto
 from time import time
 from typing import TYPE_CHECKING
 
 import numpy as np
 
+from kits.common.input_device import as_controller_list
 from kits.common.mobile_io import MobileIODevice
 from kits.tready.treaded_base import (
     TreadyAligningState,
@@ -25,7 +25,7 @@ from kits.tready.treaded_base_core import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
     from typing import Any
 
     from hebi._internal.mobile_io import MobileIO
@@ -87,7 +87,7 @@ class TreadyMobileIO(MobileIODevice[tuple]):
 
         ``controllers`` is the base controller, or the demo's controllers with the base first.
         """
-        base_control, *payloads = controllers if isinstance(controllers, Sequence) else [controllers]
+        base_control, *payloads = as_controller_list(controllers)
         base_control.add_transition_handler(self.base_transition_handler)
         base_control.add_update_handler(self.update_voltage_reading)
         base_control.add_update_handler(self.update_torque_mode)

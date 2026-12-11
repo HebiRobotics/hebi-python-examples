@@ -72,6 +72,11 @@ class InputDevice(Protocol[I]):
         ...
 
 
+def as_controller_list(controllers: Controller[Any, Any] | Sequence[Controller[Any, Any]]) -> list[Controller[Any, Any]]:
+    """What ``run`` (and so ``attach``) is given, one controller or a sequence of them, as a list."""
+    return list(controllers) if isinstance(controllers, Sequence) else [controllers]
+
+
 def run(
     controllers: Controller[Any, Any] | Sequence[Controller[Any, Any]],
     device: InputDevice[Any],
@@ -92,7 +97,7 @@ def run(
     any controller stops running. The controllers then stop in reverse order,
     and the device closes last.
     """
-    group = list(controllers) if isinstance(controllers, Sequence) else [controllers]
+    group = as_controller_list(controllers)
     device.attach(controllers)
     started: list[Controller[Any, Any]] = []
     # Start inside the try: a device's background thread may not be a daemon,
