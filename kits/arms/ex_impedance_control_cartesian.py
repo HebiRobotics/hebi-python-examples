@@ -23,7 +23,6 @@ The following example is for the "Cartesian" demo:
 import hebi
 from time import sleep
 from hebi_util import load_config_from_args, create_mobile_io_from_config
-import numpy as np
 from plotting import draw_plots
 
 # NOTE: Angle wraparound is an unresolved issue which can lead to unstable behaviour for any case involving rotational positional control.

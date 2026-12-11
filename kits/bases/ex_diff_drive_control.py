@@ -6,7 +6,6 @@ import os
 import hebi
 import numpy as np
 from time import sleep, time
-import hebi
 from hebi.util import create_mobile_io
 
 
