@@ -25,8 +25,9 @@ def tready(imitation, fake_mobile_io, monkeypatch):
     )
     from kits.tready.tready_mobile_io import (
         TreadyMobileIO,
-        update_drive_mode,
-        update_startup_mode,
+        drive_inputs,
+        startup_inputs,
+        with_payloads,
     )
 
     cfg = hebi.config.load_config(str(CONFIG_DIR / "tready.cfg.yaml"))
@@ -54,11 +55,11 @@ def tready(imitation, fake_mobile_io, monkeypatch):
         {
             tb.TreadyStartupState: LayoutConfig(
                 CONFIG_DIR / "layouts" / "TreadwardStartupController.json",
-                update_startup_mode,
+                with_payloads(startup_inputs),
             ),
             tb.TreadyTeleopState: LayoutConfig(
                 CONFIG_DIR / "layouts" / "TreadwardDriveController.json",
-                update_drive_mode,
+                with_payloads(drive_inputs),
             ),
         },
         quit_button=8,
@@ -625,3 +626,56 @@ def test_a_drive_only_demo_gets_the_hold_without_writing_any(monkeypatch, tmp_pa
     assert device.poll(0.0) is None and device.quit_requested
     tablet.buttons[8], tablet.axes[2] = 0, 0.0
     assert device.poll(0.0) == ("parsed",)
+
+
+def test_drive_inputs_read_every_drive_layouts_base_controls(fake_mobile_io):
+    from kits.tready.tready_mobile_io import drive_inputs
+
+    m = fake_mobile_io
+    m.axes.update({1: -0.25, 2: 0.5, 3: 0.1, 4: 0.2, 5: 0.3, 6: 0.4})
+    driving = drive_inputs(m)
+    assert (driving.base_motion.x, driving.base_motion.rz) == (0.5, -0.25)
+    assert driving.flippers == [0.1, 0.2, 0.3, 0.4]
+    m.press(b5=1)
+    assert drive_inputs(m).flippers == [-0.5] * 4, "height up moves all four flippers"
+
+    m.press(b3=1)
+    assert drive_inputs(m).rear_up, "b3 rears up on the standard layout"
+    assert not drive_inputs(m, actions={}).rear_up, "a layout without the actions drives instead"
+    assert drive_inputs(m, actions={3: "deploy"}).deploy
+    m.press(b1=1)
+    assert drive_inputs(m).home, "reset comes before the layout's own buttons"
+    m.press(b1=0, b6=1)
+    assert drive_inputs(m).align_flippers
+
+
+def test_with_payloads_calls_parsers_and_returns_fixed_values_as_they_are(fake_mobile_io):
+    from kits.tready.tready_mobile_io import startup_inputs, with_payloads
+
+    idle = object()
+    parse = with_payloads(startup_inputs, idle, lambda m: m.get_button_state(2))
+    fake_mobile_io.press(b1=1, b2=1)
+    base, fixed, parsed = parse(fake_mobile_io)
+    assert base.override_startup and fixed is idle and parsed == 1
+
+
+def test_sampler_deploy_goes_to_the_base_and_the_payload(fake_mobile_io):
+    from kits.tready.treadward_sampler_control import parse_drive, parse_startup
+
+    base, payload = parse_drive(fake_mobile_io)
+    assert not base.deploy and not payload.deploy
+    fake_mobile_io.press(b3=1)
+    base, payload = parse_drive(fake_mobile_io)
+    assert base.deploy and payload.deploy
+    fake_mobile_io.press(b3=0, b2=1)
+    first, second = parse_startup(fake_mobile_io), parse_startup(fake_mobile_io)
+    assert first[1].override_startup and first[1] is not second[1], "a fresh payload input each sample, for couple()"
+
+
+def test_sampler_demo_loads_its_fixed_configs():
+    from kits.tready.demo_runner import load_config
+    from kits.tready.treadward_sampler_control import BASE_CONFIG, PAYLOAD_CONFIG
+
+    base, payload = load_config(BASE_CONFIG), load_config(PAYLOAD_CONFIG)
+    assert base.user_data["max_base_speed"] > 0, "the base config a TreadedBaseController needs"
+    assert payload.names and "default" in payload.gains, "the payload's modules and gains"

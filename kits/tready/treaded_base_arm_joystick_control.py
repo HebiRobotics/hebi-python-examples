@@ -10,6 +10,7 @@ the base on the driving layout and the arm on the arm layout.
 from __future__ import annotations
 
 import typing
+from functools import partial
 
 import hebi
 
@@ -22,7 +23,7 @@ from .arm_jog import jog_inputs
 from .demo_runner import LAYOUT_DIR, create_base_controller, load_config, log_dir, parse_args
 from .treaded_base import TreadyStartupState, TreadyTeleopState
 from .treaded_base_core import TreadyInputs
-from .tready_mobile_io import MobileIOModes, TreadyMobileIO, update_drive_mode, update_startup_mode
+from .tready_mobile_io import MobileIOModes, TreadyMobileIO, drive_inputs, startup_inputs, with_payloads
 
 if typing.TYPE_CHECKING:
     from collections.abc import Callable
@@ -63,9 +64,8 @@ def arm_switch(m: MobileIO):
         return TreadyTeleopState
 
 
-def parse_drive(m: MobileIO):
-    # Rear Up / Flatten are not on this layout: button 3 is Arm
-    return update_drive_mode(m, rear_up_btn=None, flatten_btn=None)[0], ArmJoystickInputs.idle()
+# Rear Up / Flatten are not on this layout: button 3 is Arm
+parse_drive = with_payloads(partial(drive_inputs, actions={}), ArmJoystickInputs.idle())
 
 
 def parse_arm(m: MobileIO):
@@ -73,9 +73,7 @@ def parse_arm(m: MobileIO):
     return TreadyInputs(), parse_arm_controls(m)
 
 
-def parse_startup_mode(m: MobileIO):
-    (base_inputs,) = update_startup_mode(m)
-    return base_inputs, ArmJoystickInputs.idle()
+parse_startup_mode = with_payloads(startup_inputs, ArmJoystickInputs.idle())
 
 
 def make_teleop_layout_configs(drive_layout: Path, arm_layout: Path, gripper_ring: Callable | None = None):

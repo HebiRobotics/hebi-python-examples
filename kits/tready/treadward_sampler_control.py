@@ -1,6 +1,9 @@
 """Treadward base with a core sampler payload, driven from one Mobile IO.
 
-    python -m kits.tready.smart_treadward_sampler_control treadward.cfg.yaml treadward-core-sampler.cfg.yaml
+    python -m kits.tready.treadward_sampler_control [--no-log]
+
+The configs are fixed, config/treadward.cfg.yaml and
+config/treadward-core-sampler.cfg.yaml: the sampler only fits on a Treadward.
 
 Drive layout: "Deploy" stops the base and deploys the mast. Deployed layout:
 the chain slider drives the sampler, "Wiggle" toggles the wiggler, and the
@@ -13,6 +16,7 @@ inputs from the other controller's current state on every Mobile IO sample.
 
 from __future__ import annotations
 
+import argparse
 import typing
 
 import hebi
@@ -22,7 +26,7 @@ from kits.common.input_device import run
 from kits.common.mobile_io import LayoutConfig, wait_for_mobile_io
 from kits.common.state_machine import wait_for_group
 
-from .demo_runner import LAYOUT_DIR, create_base_controller, load_config, log_dir, parse_args
+from .demo_runner import CONFIG_DIR, LAYOUT_DIR, create_base_controller, load_config, log_dir
 from .treaded_base import (
     TreadyDeployedState,
     TreadyDeployingState,
@@ -43,10 +47,14 @@ from .treadward_sampler import (
     SamplerStowedState,
     SamplerStowingState,
 )
-from .tready_mobile_io import TreadyMobileIO, handle_torque_toggle, parse_flippers, torque_inputs
+from .tready_mobile_io import TreadyMobileIO, drive_inputs, startup_inputs, with_payloads
 
 if typing.TYPE_CHECKING:
     from hebi._internal.mobile_io import MobileIO
+
+# The sampler only fits on a Treadward, so its configs aren't on the command line
+BASE_CONFIG = CONFIG_DIR / "treadward.cfg.yaml"
+PAYLOAD_CONFIG = CONFIG_DIR / "treadward-core-sampler.cfg.yaml"
 
 
 def couple(
@@ -71,31 +79,14 @@ def couple(
     return base_in, payload_in
 
 
-def parse_startup(m: MobileIO):
-    base_in = TreadyInputs(override_startup=bool(m.get_button_state(1)))
-    return base_in, CoreSamplerInputs(override_startup=bool(m.get_button_state(2)))
+# Button 2 overrides the payload's startup. A parser, not a fixed value: couple() fills in each sample's inputs.
+parse_startup = with_payloads(startup_inputs, lambda m: CoreSamplerInputs(override_startup=bool(m.get_button_state(2))))
 
 
 def parse_drive(m: MobileIO):
-    buttons = {"reset": 1, "torque": 2, "deploy": 3, "flatten": 4, "height_up": 5, "recenter": 6, "height_down": 7}
-    handle_torque_toggle(m, buttons["torque"])
-    torque = torque_inputs(m, buttons["torque"])
-
-    if m.get_button_state(buttons["reset"]):
-        return TreadyInputs(home=True, **torque), CoreSamplerInputs()
-    if m.get_button_state(buttons["recenter"]):
-        return TreadyInputs(align_flippers=True, **torque), CoreSamplerInputs()
-    if m.get_button_state(buttons["deploy"]):
-        return TreadyInputs(deploy=True, **torque), CoreSamplerInputs(deploy=True)
-    if m.get_button_state(buttons["flatten"]):
-        return TreadyInputs(flatten_flippers=True, **torque), CoreSamplerInputs()
-
-    base_in = TreadyInputs(
-        base_motion=ChassisVelocity(m.get_axis_state(2), m.get_axis_state(1)),
-        flippers=parse_flippers(m, buttons["height_up"], buttons["height_down"]),
-        **torque,
-    )
-    return base_in, CoreSamplerInputs()
+    """The base's drive controls, with deploy (b3) in place of rear up; deploy goes to the payload too."""
+    base_in = drive_inputs(m, actions={3: "deploy", 4: "flatten_flippers"})
+    return base_in, CoreSamplerInputs(deploy=base_in.deploy)
 
 
 def parse_deploying(m: MobileIO):
@@ -154,9 +145,11 @@ class SamplerStatus:
 
 
 if __name__ == "__main__":
-    args = parse_args("Treadward base with a core sampler payload", payload_config="Payload config, e.g. treadward-core-sampler.cfg.yaml")
-    cfg = load_config(args.base_config)
-    payload_cfg = load_config(args.payload_config)
+    parser = argparse.ArgumentParser(description="Treadward base with a core sampler payload")
+    parser.add_argument("--no-log", action="store_true", help="Don't write HEBI logs to kits/tready/logs")
+    args = parser.parse_args()
+    cfg = load_config(BASE_CONFIG)
+    payload_cfg = load_config(PAYLOAD_CONFIG)
     lookup = hebi.Lookup()
 
     # Find all hardware before anything starts moving

@@ -25,7 +25,7 @@ from kits.tready.treaded_base_core import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
     from typing import Any
 
     from hebi._internal.mobile_io import MobileIO
@@ -170,6 +170,12 @@ class TreadyMobileIO(MobileIODevice[tuple]):
 TORQUE_MODE_SLIDER_VALUES = [0, -0.5, 1, 1]
 FLIPPER_SLIDERS = (3, 4, 5, 6)
 
+# The base controls every Tready drive layout has
+RESET_BTN, TORQUE_BTN, HEIGHT_UP_BTN, RECENTER_BTN, HEIGHT_DOWN_BTN = 1, 2, 5, 6, 7
+TURN_AXIS, FORWARD_AXIS = 1, 2
+# What buttons 3 and 4 do on the standard drive layout: the TreadyInputs flag each sets while held
+DRIVE_ACTIONS: Mapping[int, str] = {3: "rear_up", 4: "flatten_flippers"}
+
 
 def handle_torque_toggle(m: MobileIO, torque_btn: int):
     """Free the flipper sliders when torque mode turns on.
@@ -201,54 +207,46 @@ def torque_inputs(m: MobileIO, torque_btn: int) -> dict[str, bool]:
     return {"torque_mode": bool(m.get_button_state(torque_btn))}
 
 
-def update_startup_mode(m: MobileIO):
-    # Startup buttons, joysticks, and sliders
-    mapping = {
-        "override_base_btn": 1,
-        "unlock_flippers_btn": 3,
-    }
-
-    override_startup = m.get_button_state(mapping["override_base_btn"])
-
-    return (TreadyInputs(override_startup=override_startup),)
+def startup_inputs(m: MobileIO, override_btn: int = 1) -> TreadyInputs:
+    """The base's inputs on a startup layout: the override button, held, starts the base without waiting."""
+    return TreadyInputs(override_startup=bool(m.get_button_state(override_btn)))
 
 
-def update_drive_mode(m: MobileIO, rear_up_btn: int | None = 3, flatten_btn: int | None = 4):
-    """Parse the standard drive layout.
+def drive_inputs(m: MobileIO, actions: Mapping[int, str] = DRIVE_ACTIONS) -> TreadyInputs:
+    """The base's inputs on a drive layout.
 
-    Layouts that use buttons 3/4 for something else pass ``None`` for ``rear_up_btn``/``flatten_btn``.
+    Every Tready drive layout has: reset pose (b1), torque mode (b2), flipper height up and down (b5, b7), recenter
+    flippers (b6), turn (a1), forward (a2) and one slider per flipper (a3-a6). ``actions`` maps the layout's other
+    buttons to the ``TreadyInputs`` flag each sets while held, checked in order after reset and recenter. The default is
+    the standard layout's rear up (b3) and flatten (b4); a layout that uses them for something else passes its own, or
+    ``{}``.
     """
-    mapping = {
-        "reset_pose_btn": 1,
-        "torque_btn": 2,
-        "rear_up_btn": rear_up_btn,
-        "flatten_btn": flatten_btn,
-        "height_up_btn": 5,
-        "recenter_btn": 6,
-        "height_down_btn": 7,
-        "turn_joy": 1,
-        "forward_joy": 2,
-    }
+    handle_torque_toggle(m, TORQUE_BTN)
+    torque = torque_inputs(m, TORQUE_BTN)
 
-    handle_torque_toggle(m, mapping["torque_btn"])
-    torque = torque_inputs(m, mapping["torque_btn"])
+    if m.get_button_state(RESET_BTN):
+        return TreadyInputs(home=True, **torque)
+    if m.get_button_state(RECENTER_BTN):
+        return TreadyInputs(align_flippers=True, **torque)
+    for button, flag in actions.items():
+        if m.get_button_state(button):
+            return TreadyInputs(**{flag: True}, **torque)
 
-    if m.get_button_state(mapping["reset_pose_btn"]):
-        return (TreadyInputs(home=True, **torque),)
-    if m.get_button_state(mapping["recenter_btn"]):
-        return (TreadyInputs(align_flippers=True, **torque),)
-    if mapping["rear_up_btn"] is not None and m.get_button_state(mapping["rear_up_btn"]):
-        return (TreadyInputs(rear_up=True, **torque),)
-    if mapping["flatten_btn"] is not None and m.get_button_state(mapping["flatten_btn"]):
-        return (TreadyInputs(flatten_flippers=True, **torque),)
-
-    return (
-        TreadyInputs(
-            base_motion=ChassisVelocity(
-                m.get_axis_state(mapping["forward_joy"]),
-                m.get_axis_state(mapping["turn_joy"]),
-            ),
-            flippers=parse_flippers(m, mapping["height_up_btn"], mapping["height_down_btn"]),
-            **torque,
-        ),
+    return TreadyInputs(
+        base_motion=ChassisVelocity(m.get_axis_state(FORWARD_AXIS), m.get_axis_state(TURN_AXIS)),
+        flippers=parse_flippers(m, HEIGHT_UP_BTN, HEIGHT_DOWN_BTN),
+        **torque,
     )
+
+
+def with_payloads(base: Callable[[MobileIO], TreadyInputs], *payloads: Any) -> Callable[[MobileIO], tuple]:
+    """A parser for a ``TreadyMobileIO``: the base's inputs from ``base``, then one entry per payload.
+
+    Each payload entry is a parser, called with the sample, or a fixed value (e.g. an idle input) returned as it is, the
+    same object every time. Use a parser for inputs that code after the parser changes.
+    """
+
+    def parse(m: MobileIO) -> tuple:
+        return (base(m), *(payload(m) if callable(payload) else payload for payload in payloads))
+
+    return parse

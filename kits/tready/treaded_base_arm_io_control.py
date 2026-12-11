@@ -11,6 +11,7 @@ and the arm.
 from __future__ import annotations
 
 import typing
+from functools import partial
 
 import hebi
 
@@ -22,7 +23,7 @@ from kits.common.mobile_io import LayoutConfig, wait_for_mobile_io
 
 from .demo_runner import LAYOUT_DIR, create_base_controller, load_config, log_dir, parse_args
 from .treaded_base import TreadyStartupState, TreadyTeleopState
-from .tready_mobile_io import TreadyMobileIO, update_drive_mode, update_startup_mode
+from .tready_mobile_io import TreadyMobileIO, drive_inputs, startup_inputs, with_payloads
 
 if typing.TYPE_CHECKING:
     from hebi._internal.mobile_io import MobileIO
@@ -37,15 +38,9 @@ def parse_ar_arm(m: MobileIO) -> PoseInputs:
     return phone_pose_inputs(m, lock=BUTTONS["arm_unlock"], home=BUTTONS["reset"], gripper=BUTTONS["gripper"], toggle_gripper=True)
 
 
-def parse_startup_mode(m: MobileIO):
-    (base_inputs,) = update_startup_mode(m)
-    return base_inputs, PoseInputs.idle()
-
-
-def parse_drive_mode(m: MobileIO):
-    # Buttons 3/4 belong to the arm here, so no rear-up/flatten as in the base demo.
-    (base_inputs,) = update_drive_mode(m, rear_up_btn=None, flatten_btn=None)
-    return base_inputs, parse_ar_arm(m)
+parse_startup_mode = with_payloads(startup_inputs, PoseInputs.idle())
+# Buttons 3/4 belong to the arm here, so no rear-up/flatten as in the base demo.
+parse_drive_mode = with_payloads(partial(drive_inputs, actions={}), parse_ar_arm)
 
 
 if __name__ == "__main__":

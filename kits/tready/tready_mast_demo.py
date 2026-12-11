@@ -19,7 +19,7 @@ from kits.common.mobile_io import LayoutConfig, wait_for_mobile_io
 from ..camera.pan_tilt_mast import MastInputs, create_mast_controller
 from .demo_runner import LAYOUT_DIR, create_base_controller, demo_arg_parser, load_config, log_dir
 from .treaded_base import TreadyStartupState, TreadyTeleopState
-from .tready_mobile_io import TreadyMobileIO, update_drive_mode, update_startup_mode
+from .tready_mobile_io import TreadyMobileIO, drive_inputs, startup_inputs, with_payloads
 
 if typing.TYPE_CHECKING:
     from hebi._internal.mobile_io import MobileIO
@@ -28,18 +28,12 @@ if typing.TYPE_CHECKING:
 MAST_IDLE = MastInputs(v_pan=0.0, v_tilt=0.0, home=False, zoom=1.0, light_enable=False, light_pwm=0.2)
 
 
-def update_camera_drive_mode(m: MobileIO):
-    (base_inputs,) = update_drive_mode(m)
-
+def parse_drive(m: MobileIO):
+    """The base's drive controls, and the right stick pans and tilts the mast. Reset homes the mast too."""
+    base_inputs = drive_inputs(m)
     pan = -1.0 * m.get_axis_state(7)
     tilt = m.get_axis_state(8)
-    mast_inputs = MastInputs(pan, tilt, base_inputs.home, 1.0, True, 0.4)
-    return base_inputs, mast_inputs
-
-
-def update_camera_startup_mode(m: MobileIO):
-    (base_inputs,) = update_startup_mode(m)
-    return base_inputs, MAST_IDLE
+    return base_inputs, MastInputs(pan, tilt, base_inputs.home, 1.0, True, 0.4)
 
 
 if __name__ == "__main__":
@@ -63,8 +57,8 @@ if __name__ == "__main__":
     device = TreadyMobileIO(
         m,
         {
-            TreadyStartupState: LayoutConfig(LAYOUT_DIR / "TreadwardStartupController.json", update_camera_startup_mode),
-            TreadyTeleopState: LayoutConfig(LAYOUT_DIR / "TreadwardCameraDriveController.json", update_camera_drive_mode),
+            TreadyStartupState: LayoutConfig(LAYOUT_DIR / "TreadwardStartupController.json", with_payloads(startup_inputs, MAST_IDLE)),
+            TreadyTeleopState: LayoutConfig(LAYOUT_DIR / "TreadwardCameraDriveController.json", parse_drive),
         },
         quit_button=8,
         other_idle_inputs=(MastInputs.idle(),),

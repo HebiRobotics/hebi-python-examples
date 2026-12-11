@@ -5,7 +5,7 @@ Nothing moves on startup. After a disconnect or M-stop the sampler resumes
 the state it was in (re-planning from current positions).
 
 Coupling with the base (who may deploy/stow/drive when) is supplied through
-``CoreSamplerInputs`` by the demo (see ``smart_treadward_sampler_control.py``).
+``CoreSamplerInputs`` by the demo (see ``treadward_sampler_control.py``).
 """
 
 from __future__ import annotations

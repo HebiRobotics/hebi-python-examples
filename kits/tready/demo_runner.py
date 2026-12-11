@@ -35,7 +35,7 @@ from kits.common.mobile_io import LayoutConfig
 
 from .treaded_base import TreadyInitialState, TreadyStartupState, TreadyTeleopState
 from .treaded_base_core import TreadedBase, TreadedBaseController, TreadyEStopState, TreadyExitState
-from .tready_mobile_io import TreadyMobileIO, update_drive_mode, update_startup_mode
+from .tready_mobile_io import TreadyMobileIO, drive_inputs, startup_inputs, with_payloads
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -104,8 +104,8 @@ def drive_mobile_io(m: MobileIO, quit_button: int = 8) -> TreadyMobileIO:
     return TreadyMobileIO(
         m,
         {
-            TreadyStartupState: LayoutConfig(LAYOUT_DIR / "TreadwardStartupController.json", update_startup_mode),
-            TreadyTeleopState: LayoutConfig(LAYOUT_DIR / "TreadwardDriveController.json", update_drive_mode),
+            TreadyStartupState: LayoutConfig(LAYOUT_DIR / "TreadwardStartupController.json", with_payloads(startup_inputs)),
+            TreadyTeleopState: LayoutConfig(LAYOUT_DIR / "TreadwardDriveController.json", with_payloads(drive_inputs)),
         },
         quit_button=quit_button,
     )
