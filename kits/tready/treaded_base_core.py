@@ -104,7 +104,6 @@ class ChassisVelocity:
 
 @dataclass
 class TreadyInputs:
-    quit: bool = False
     home: bool = False
     base_motion: ChassisVelocity = field(default_factory=ChassisVelocity)
     flippers: list[float] = field(default_factory=lambda: [0.0, 0.0, 0.0, 0.0])
