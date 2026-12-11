@@ -80,17 +80,20 @@ class CameraMast(GroupManager):
 
 @dataclass
 class MastInputs:
+    """Mast inputs: pan and tilt rates, home, zoom and light. A camera setting of None leaves it as it is."""
+
     v_pan: float
     v_tilt: float
     home: bool
-    zoom: float
-    light_enable: bool
-    light_pwm: float
+    zoom: float | None
+    light_enable: bool | None
+    light_pwm: float | None
 
     @staticmethod
     def idle() -> MastInputs:
-        """No pan, tilt or homing, with the light and zoom as the Tready mast demo's drive layout leaves them."""
-        return MastInputs(v_pan=0.0, v_tilt=0.0, home=False, zoom=1.0, light_enable=True, light_pwm=0.4)
+        """No pan, tilt or homing, and the zoom and light left as they are, so they don't flicker while a layout is
+        being sent."""
+        return MastInputs(v_pan=0.0, v_tilt=0.0, home=False, zoom=None, light_enable=None, light_pwm=None)
 
 
 @dataclass(eq=False)
@@ -167,12 +170,16 @@ class MastController(Controller[CameraMast, MastInputs]):
     def mast(self) -> CameraMast:
         return self.manager
 
-    def set_camera(self, zoom: float, light_enable: bool, light_pwm: float):
+    def set_camera(self, zoom: float | None, light_enable: bool | None, light_pwm: float | None):
+        """Set the camera's zoom and light; None leaves that setting as it is."""
         # The camera's own thread sends pending_command; don't write it mid-send.
         with self.camera.lock:
-            self.camera.zoom_level = zoom
-            self.camera.light_enable = light_enable
-            self.camera.light_pwm = light_pwm
+            if zoom is not None:
+                self.camera.zoom_level = zoom
+            if light_enable is not None:
+                self.camera.light_enable = light_enable
+            if light_pwm is not None:
+                self.camera.light_pwm = light_pwm
 
     def start(self):
         if not self.camera.running:
