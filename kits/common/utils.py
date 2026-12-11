@@ -34,6 +34,47 @@ def rotation_from_wxyz(wxyz: ArrayLike) -> NDArray[np.float64]:
     )
 
 
+def rotation_x(angle: float, output: NDArray[np.float64] | None = None) -> NDArray[np.float64]:
+    """Rotation matrix about x by ``angle`` (rad), written into ``output`` if given."""
+    c, s = np.cos(angle), np.sin(angle)
+    return _fill(output, [[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]])
+
+
+def rotation_y(angle: float, output: NDArray[np.float64] | None = None) -> NDArray[np.float64]:
+    """Rotation matrix about y by ``angle`` (rad), written into ``output`` if given."""
+    c, s = np.cos(angle), np.sin(angle)
+    return _fill(output, [[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]])
+
+
+def rotation_z(angle: float, output: NDArray[np.float64] | None = None) -> NDArray[np.float64]:
+    """Rotation matrix about z by ``angle`` (rad), written into ``output`` if given."""
+    c, s = np.cos(angle), np.sin(angle)
+    return _fill(output, [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+
+
+def _fill(output: NDArray[np.float64] | None, values) -> NDArray[np.float64]:
+    if output is None:
+        return np.array(values, dtype=np.float64)
+    output[:] = values
+    return output
+
+
+def roll_pitch_yaw(rotation: ArrayLike, output: NDArray[np.float64] | None = None) -> NDArray[np.float64]:
+    """Roll, pitch and yaw (rad) of a rotation matrix: ``rotation = Rz(yaw) @ Ry(pitch) @ Rx(roll)``.
+
+    All NaN at gimbal lock (pitch of ±90°), where roll and yaw aren't separable. Written into ``output`` if given.
+    """
+    r = np.asarray(rotation)
+    if output is None:
+        output = np.empty(3, dtype=np.float64)
+    sy = np.hypot(r[0, 0], r[1, 0])
+    if sy < 1e-6:
+        output[:] = np.nan
+    else:
+        output[:] = np.arctan2(r[2, 1], r[2, 2]), np.arctan2(-r[2, 0], sy), np.arctan2(r[1, 0], r[0, 0])
+    return output
+
+
 def timestamped_log_name(prefix: str) -> str:
     """``"<prefix>_YYYY-MM-DD_HH-MM-SS"``: no ``:``, so it's valid on every OS."""
     return f"{prefix}_{datetime.datetime.now():%Y-%m-%d_%H-%M-%S}"

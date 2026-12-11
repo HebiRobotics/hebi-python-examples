@@ -2,7 +2,6 @@ import numpy as np
 import hebi
 
 from .body import BaseBody
-from util import math_utils
 
 from time import time
 
@@ -140,8 +139,8 @@ class Chassis(BaseBody):
     velD = self._velocity_d
 
     inv_dt = 1.0/dt
-    l_wheel_vel = math_utils.zero_on_nan(velocities[0])
-    r_wheel_vel = math_utils.zero_on_nan(velocities[1])
+    l_wheel_vel = 0.0 if np.isnan(velocities[0]) else velocities[0]
+    r_wheel_vel = 0.0 if np.isnan(velocities[1]) else velocities[1]
 
     fbk_chassis_vel = wheel_radius*(l_wheel_vel-r_wheel_vel)*0.5+(height_com*fbk_lean_angle_vel)
     cmd_chassis_vel = self._velocities[0, 0]

@@ -11,7 +11,7 @@ from .configuration import Igor2Config
 
 from math import atan2, degrees, radians
 from time import sleep, time
-from util import math_utils
+from kits.common.utils import roll_pitch_yaw, rotation_from_wxyz, rotation_x, rotation_y
 
 from kits.common.mobile_io import send_layout_until_acked
 
@@ -176,7 +176,6 @@ class Igor(object):
         np.copyto(self._imu_frames[9], self._left_arm._current_fk[5])
         np.copyto(self._imu_frames[13], self._right_arm._current_fk[5])
 
-        q_rot = np.empty((3, 3), dtype=np.float64)
         imu_rotation = np.empty((3, 3), dtype=np.float64)
         pose_tmp = self._pose_tmp
         quaternion_tmp = self._quaternion_tmp
@@ -200,19 +199,14 @@ class Igor(object):
             # for some reason. If no data was received, write nans in the current
             # column of the roll-pitch-yaw matrix
             np.copyto(quaternion_tmp, orientation[i, 0:4])
-            if math_utils.any_nan(quaternion_tmp):
+            if np.isnan(quaternion_tmp).any():
                 self._rpy[0:3, i] = np.nan
             else:
-                # `quat2rot` is a helper function which
-                # converts a quaternion vector into a 3x3 rotation matrix
-                math_utils.quat2rot(quaternion_tmp, q_rot)
                 # Apply module's orientation (rotation transform) to the module's
                 # Rotation matrix transpose is same as inverse,
-                # since `q_rot` is an SO(3) matrix
-                q_rot = q_rot @ imu_rotation.T
-                # `rot2ea` is a helper function which
-                # converts a 3x3 rotation matrix into a roll-pitch-yaw Euler angle vector
-                math_utils.rot2ea(q_rot, self._rpy[0:3, i])
+                # since it is an SO(3) matrix
+                q_rot = rotation_from_wxyz(quaternion_tmp) @ imu_rotation.T
+                roll_pitch_yaw(q_rot, self._rpy[0:3, i])
 
         # TODO: document this
         self._pose_gyros_mean = np.nanmean(self._pose_gyros[:, self._imu_modules], axis=1)
@@ -227,9 +221,9 @@ class Igor(object):
         pitch_angle = np.nanmean(self._rpy[1, imu_modules])
 
         # Update roll transform (rotation matrix)
-        math_utils.rotate_x(roll_angle, output=self._roll_rot)
+        rotation_x(roll_angle, output=self._roll_rot)
         # Update pitch transform (rotation matrix)
-        math_utils.rotate_y(pitch_angle, output=self._pitch_rot)
+        rotation_y(pitch_angle, output=self._pitch_rot)
 
         self._roll_angle = degrees(roll_angle)
         self._pitch_angle = degrees(pitch_angle)
@@ -638,14 +632,14 @@ class Igor(object):
         model = hebi.robot_model.import_from_hrdf(os.path.join(hrdf_dir, 'tgorLeg.hrdf'))
         base_frame = np.eye(4, dtype=np.float64)
         base_frame[:3, 3] = [0.0, 0.15, 0.0]
-        base_frame[:3, :3] = math_utils.rotate_x(np.pi * -0.5)
+        base_frame[:3, :3] = rotation_x(np.pi * -0.5)
         model.base_frame = base_frame
         l_leg = Leg(value_lock, 'Left', [2, 3], robot_model=model)
 
         model = hebi.robot_model.import_from_hrdf(os.path.join(hrdf_dir, 'tgorLeg.hrdf'))
         base_frame = np.eye(4, dtype=np.float64)
         base_frame[:3, 3] = [0.0, -0.15, 0.0]
-        base_frame[:3, :3] = math_utils.rotate_x(np.pi * 0.5)
+        base_frame[:3, :3] = rotation_x(np.pi * 0.5)
         model.base_frame = base_frame
         r_leg = Leg(value_lock, 'Right', [4, 5], robot_model=model)
 

@@ -7,13 +7,6 @@ import numpy as np
 from matplotlib import pyplot as plt
 
 
-# Add the root folder of the repository to the search path for modules
-import os
-import sys
-root_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
-sys.path = [root_path] + sys.path
-from util import math_utils
-
 
 def get_group():
     """Helper function to create a group from named modules, and set specified
@@ -89,7 +82,7 @@ except Exception as e:
 # that has the end effector point straight forward.
 xyz_targets = np.array([[0.20, 0.40, 0.40, 0.20], [0.30, 0.30, -0.30, -0.30], [0.10, 0.10, 0.10, 0.10]])
 xyz_cols = xyz_targets.shape[1]
-rotation_target = math_utils.rotate_y(pi / 2)
+rotation_target = np.array([[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]])  # a rotation of pi/2 about y
 
 # Convert these to joint angle waypoints using IK solutions for each of the xyz locations
 # as well as the desired orientation of the end effector. Copy the initial waypoint at the end so we close the square.

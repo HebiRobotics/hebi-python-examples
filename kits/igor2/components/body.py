@@ -6,7 +6,6 @@ import hebi
 from hebi.robot_model import RobotModel
 from hebi._internal.ffi._message_types import GroupCommand, GroupFeedback
 
-from util.type_utils import assert_type
 
 
 class BaseBody(object):
@@ -159,7 +158,8 @@ class PeripheralBody(BaseBody):
         :raises ValueError: If ``duration`` is less than 1.0
         :raises TypeError:  If ``duration`` is not of type float
         """
-        assert_type(duration, float, 'duration')
+        if type(duration) is not float:
+            raise TypeError('duration must be of type float')
         if duration < 1.0:
             raise ValueError('duration must be greater than 1.0 second')
         num_joints = self._cmd.size

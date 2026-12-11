@@ -10,7 +10,7 @@ from scipy.spatial.transform import Rotation as R
 
 from kits.common.config import user_data
 from kits.common.input_device import DeviceGroup, InputDevice, run
-from kits.common.utils import rotation_from_wxyz, timestamped_log_name
+from kits.common.utils import roll_pitch_yaw, rotation_from_wxyz, rotation_x, rotation_y, rotation_z, timestamped_log_name
 
 
 def test_rotation_from_wxyz_matches_scipy():
@@ -338,3 +338,20 @@ def test_device_group_closes_every_device_if_one_fails():
     else:
         raise AssertionError("the close error propagates")
     assert closed == [last]
+
+
+def test_axis_rotations_match_scipy():
+    for axis, rotation in (("x", rotation_x), ("y", rotation_y), ("z", rotation_z)):
+        expected = R.from_euler(axis, 0.7).as_matrix()
+        assert np.allclose(rotation(0.7), expected)
+        out = np.zeros((3, 3))
+        assert rotation(0.7, out) is out and np.allclose(out, expected), "fills the given output"
+
+
+def test_roll_pitch_yaw_matches_scipy():
+    rpy = [0.3, -0.4, 2.0]
+    assert np.allclose(roll_pitch_yaw(R.from_euler("xyz", rpy).as_matrix()), rpy)
+    out = np.zeros((3, 2))
+    roll_pitch_yaw(rotation_x(0.3), out[:, 1])
+    assert np.allclose(out[:, 1], [0.3, 0.0, 0.0]), "fills the given output, a column of a larger array"
+    assert np.isnan(roll_pitch_yaw(rotation_y(np.pi / 2))).all(), "NaN at gimbal lock"

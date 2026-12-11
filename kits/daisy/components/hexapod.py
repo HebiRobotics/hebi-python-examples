@@ -6,7 +6,7 @@ from math import atan2, pi, sin
 from numpy import float32, float64, nan, sign
 from numpy.linalg import det, norm, svd
 from time import sleep, time
-from util.math_utils import quat2rot
+from kits.common.utils import rotation_from_wxyz
 
 import hebi
 from .joystick_interface import register_hexapod_event_handlers
@@ -149,12 +149,10 @@ class Hexapod:
         down = np.array([0.0, 0.0, -1.0], dtype=float32)
         avg_gravity = np.zeros(3, dtype=float32)
 
-        rot_matrix = np.identity(3, dtype=float64)
-
         for leg in self._legs:
             orientation = leg._feedback_view.orientation[0]
 
-            local_gravity = leg.kinematics.base_frame[0:3, 0:3] @ quat2rot(orientation, rot_matrix).T @ down
+            local_gravity = leg.kinematics.base_frame[0:3, 0:3] @ rotation_from_wxyz(orientation).T @ down
 
             if np.isfinite(local_gravity).all():
                 avg_gravity += local_gravity

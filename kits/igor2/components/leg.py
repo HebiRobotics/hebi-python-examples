@@ -3,7 +3,7 @@ from typing import List
 import numpy as np
 
 from .body import PeripheralBody, RobotModel
-from util import math_utils
+from kits.common.utils import rotation_x
 
 
 class Leg(PeripheralBody):
@@ -18,7 +18,7 @@ class Leg(PeripheralBody):
         super(Leg, self).__init__(val_lock, group_indices, robot_model)
 
         hip_t = np.identity(4, dtype=np.float64)
-        hip_t[0:3, 0:3] = math_utils.rotate_x(np.pi * 0.5)
+        hip_t[0:3, 0:3] = rotation_x(np.pi * 0.5)
         hip_t[0:3, 3] = [0.0, 0.0225, 0.055]
         self._hip_t = hip_t
 
