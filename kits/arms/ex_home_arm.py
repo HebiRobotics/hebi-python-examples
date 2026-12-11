@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 
-import hebi
 from time import sleep
-from plotting import draw_plots
+
+import hebi
 from hebi_util import load_config_from_args
+from plotting import draw_plots
 
 # Initialize the interface for network connected modules
 # Lookup class is used to find modules on the network

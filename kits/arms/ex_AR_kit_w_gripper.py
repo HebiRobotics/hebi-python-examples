@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 
+from time import sleep
+
 import hebi
 import numpy as np
+from hebi_util import create_gripper_from_config, create_mobile_io_from_config, load_config_from_args
 from scipy.spatial.transform import Rotation as R
-from time import sleep
-from hebi_util import load_config_from_args, create_mobile_io_from_config, create_gripper_from_config
-
 
 # Initialize the interface for network connected modules
 lookup = hebi.Lookup()

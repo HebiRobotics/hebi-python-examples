@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 
+from time import sleep, time
+
 import hebi
-from time import time, sleep
-from hebi_util import load_config_from_args, create_mobile_io_from_config, create_gripper_from_config
+from hebi_util import create_gripper_from_config, create_mobile_io_from_config, load_config_from_args
 
 # Set up to find actuators on the network
 lookup = hebi.Lookup()

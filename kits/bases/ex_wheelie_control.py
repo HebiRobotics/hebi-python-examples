@@ -2,10 +2,10 @@
 
 import argparse
 import os
+from time import sleep, time
 
 import hebi
 import numpy as np
-from time import sleep, time
 from hebi.util import create_mobile_io
 
 

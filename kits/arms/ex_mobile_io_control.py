@@ -6,10 +6,11 @@ This example uses waypoints containing fixed joint angles, which is a bad idea i
 The correct way to store waypoints is by using se3 coordinates, and converting them to joint positions using our IK functions.
 """
 
+from time import sleep
+
 import hebi
 import numpy as np
-from time import sleep
-from hebi_util import load_config_from_args, create_mobile_io_from_config
+from hebi_util import create_mobile_io_from_config, load_config_from_args
 
 # Initialize the interface for network connected modules
 lookup = hebi.Lookup()

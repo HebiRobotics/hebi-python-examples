@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 
-import hebi
 from time import sleep
-from hebi_util import load_config_from_args, create_mobile_io_from_config
+
+import hebi
+from hebi_util import create_mobile_io_from_config, load_config_from_args
 from plotting import draw_plots
 
 # Initialize the interface for network connected modules

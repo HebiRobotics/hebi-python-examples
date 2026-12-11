@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 
+from time import sleep, time
+
 import hebi
-from time import time, sleep
 from hebi_util import load_config_from_args, wait_for_mobile_io
 
 # A double shoulder arm config, whose DoubledJoint plugin drives the second shoulder actuator

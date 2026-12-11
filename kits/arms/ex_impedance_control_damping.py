@@ -20,10 +20,11 @@ This comprises the following demos:
 The following example is for the "Damping" demo:
 """
 
-import hebi
 from time import sleep
-from hebi_util import load_config_from_args, create_mobile_io_from_config
+
+import hebi
 import numpy as np
+from hebi_util import create_mobile_io_from_config, load_config_from_args
 from plotting import draw_plots
 
 # NOTE: Angle wraparound is an unresolved issue which can lead to unstable behaviour for any case involving rotational positional control.
