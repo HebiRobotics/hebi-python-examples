@@ -34,13 +34,18 @@ def test_add_waypoint_always_has_t():
 
 
 def test_double_shoulder_mirror_group_name():
-    """A6: `group_name: [J2B_shoulder1"]` parsed as the name 'J2B_shoulder1"' (stray quote)."""
+    """A6: `group_name: [J2B_shoulder1"]` parsed as the name 'J2B_shoulder1"' (stray quote).
+
+    Each double shoulder is a mirrored DoubledJoint, not DoubledJointMirror: the older name hebi-py keeps as an alias.
+    """
     bad = {}
     for path in sorted((KITS / "arms" / "config").glob("*.cfg.yaml")):
         cfg = hebi.config.load_config(str(path))
         for plugin in cfg.plugins or []:
-            if plugin.get("type") == "DoubledJointMirror" and plugin.get("group_name") != ["J2B_shoulder1"]:
-                bad[path.name] = plugin.get("group_name")
+            if plugin.get("type") == "DoubledJointMirror":
+                bad[path.name] = "DoubledJointMirror"
+            elif plugin.get("type") == "DoubledJoint" and (plugin.get("group_name"), plugin.get("mirror")) != (["J2B_shoulder1"], True):
+                bad[path.name] = (plugin.get("group_name"), plugin.get("mirror"))
     assert not bad
 
 
