@@ -25,24 +25,9 @@ from typing import TYPE_CHECKING, Any, Protocol, TypeVar, runtime_checkable
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from kits.common.state_machine import Controller
+
 I = TypeVar("I")
-
-
-class RunnableController(Protocol):
-    """What :func:`run` needs from a controller. Every ``kits.common.state_machine.Controller`` has it."""
-
-    name: str
-
-    @property
-    def running(self) -> bool: ...
-
-    def start(self) -> None: ...
-
-    def stop(self) -> None: ...
-
-    def receive_inputs(self, inputs: Any) -> None: ...
-
-    def start_logging(self, directory: str, prefix: str) -> None: ...
 
 
 @runtime_checkable
@@ -61,7 +46,7 @@ class InputDevice(Protocol[I]):
     #: Set when the operator asks to quit (e.g. a quit button); ``run`` then stops.
     quit_requested: bool
 
-    def attach(self, controllers: Any) -> None:
+    def attach(self, controllers: Controller[Any, Any] | Sequence[Controller[Any, Any]]) -> None:
         """Given what ``run`` was given (a controller, or a sequence of them), add the handlers the device needs to show their state (labels, force feedback)."""
         ...
 
@@ -88,7 +73,7 @@ class InputDevice(Protocol[I]):
 
 
 def run(
-    controllers: RunnableController | Sequence[RunnableController],
+    controllers: Controller[Any, Any] | Sequence[Controller[Any, Any]],
     device: InputDevice[Any],
     *,
     log_dir: str | Path | None = None,
@@ -109,7 +94,7 @@ def run(
     """
     group = list(controllers) if isinstance(controllers, Sequence) else [controllers]
     device.attach(controllers)
-    started: list[RunnableController] = []
+    started: list[Controller[Any, Any]] = []
     # Start inside the try: a device's background thread may not be a daemon,
     # so the program would hang if anything after it failed without close().
     try:
@@ -133,7 +118,7 @@ def run(
         device.close()
 
 
-def _feed(controllers: RunnableController | Sequence[RunnableController], group: list[RunnableController], inputs: Any) -> None:
+def _feed(controllers: Controller[Any, Any] | Sequence[Controller[Any, Any]], group: list[Controller[Any, Any]], inputs: Any) -> None:
     if not isinstance(controllers, Sequence):
         group[0].receive_inputs(inputs)
         return
@@ -181,7 +166,7 @@ class DeviceGroup:
     def quit_requested(self) -> bool:
         return any(device.quit_requested for device, _ in self.devices)
 
-    def attach(self, controllers: Sequence[RunnableController]) -> None:
+    def attach(self, controllers: Sequence[Controller[Any, Any]]) -> None:
         start = 0
         for device, count in self.devices:
             if count is None:

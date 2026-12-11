@@ -21,6 +21,8 @@ if TYPE_CHECKING:
     import hebi
     from hebi._internal.mobile_io import MobileIO
 
+    from kits.common.state_machine import Controller
+
 
 def wait_for_mobile_io(lookup: hebi.Lookup, family: str, name: str = "mobileIO", reset_every: int = 10) -> MobileIO:
     """Wait until the Mobile IO ``family``/``name`` is found, and return it.
@@ -186,7 +188,7 @@ class MobileIODevice(Generic[I]):
         self._sent_status: tuple[str, str] | None = None  # (text, LED color)
         self._sent_outputs: dict[int, bool] = {}
 
-    def attach(self, controllers: Any):
+    def attach(self, controllers: Controller[Any, Any] | Sequence[Controller[Any, Any]]):
         """Add ``layout_transition_handler`` to the controller, or to each in a sequence, if layouts follow states."""
         if not any(isinstance(key, type) for key in self.layout_configs):
             return

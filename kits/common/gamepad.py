@@ -11,9 +11,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     from hebi._internal.mobile_io import MobileIO
+
+    from kits.common.state_machine import Controller
 
 I = TypeVar("I")
 
@@ -35,7 +37,7 @@ class GamepadDevice(Generic[I]):
         self.timeout_ms = timeout_ms
         self.quit_requested = False
 
-    def attach(self, controllers: Any) -> None:
+    def attach(self, controllers: Controller[Any, Any] | Sequence[Controller[Any, Any]]) -> None:
         """Nothing to show on a gamepad."""
 
     def start(self) -> None:
