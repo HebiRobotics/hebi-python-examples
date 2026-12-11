@@ -16,6 +16,24 @@ def kit_sources():
     return sorted(KITS.rglob("*.py"))
 
 
+def test_only_the_controller_transitions_states():
+    """States and demos never call the Controller's _transition_to: update() returns the next state, and the
+    Controller applies it (kits/common/state_machine.py). receive_inputs() records requests; it never transitions."""
+    offenders = []
+    for path in kit_sources():
+        if path == KITS / "common" / "state_machine.py":
+            continue
+        tree = ast.parse(path.read_text(), filename=str(path))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in ("transition_to", "_transition_to")
+            ):
+                offenders.append(f"{path.relative_to(REPO_ROOT)}:{node.lineno}")
+    assert not offenders, f"_transition_to called outside the Controller: {offenders}"
+
+
 def test_add_waypoint_always_has_t():
     """A1: `t` is a required argument of Goal.add_waypoint in hebi-py >= 2.16.1."""
     missing = []
