@@ -7,7 +7,7 @@ import json
 import sys
 import threading
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from time import monotonic, sleep
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -74,12 +74,21 @@ class LayoutConfig:
     layout has a value. Otherwise the device returns its idle inputs.
     ``switch``, if given, returns the key of another layout config to show, or ``None``. It runs on each sample of a
     confirmed layout and must only read the Mobile IO.
+
+    The layout file is read when the config is made, so a missing or broken file fails before anything moves.
     """
 
-    layout_path: str | Path | None  # None keeps the current UI and only switches the parser
+    layout_path: Path
     parser: Callable[[MobileIO], Any]
     switch: Callable[[MobileIO], object] | None = None
     button_outputs: Callable[[], Mapping[int, bool]] | None = None  # which button rings should be lit
+    widgets: list[dict] = field(init=False, repr=False)  # the layout file's widgets
+    axes: list[int] = field(init=False, repr=False)  # the axis channels they use
+
+    def __post_init__(self):
+        self.layout_path = Path(self.layout_path)
+        self.widgets = json.loads(self.layout_path.read_text(encoding="utf-8"))
+        self.axes = layout_axes(self.widgets)
 
 
 def layout_axes(widgets: list[dict]) -> list[int]:
@@ -167,13 +176,6 @@ class MobileIODevice(InputDevice[I]):
             assert parser is not None, "a single layout needs its parser"
             configs = {_ONLY_LAYOUT: LayoutConfig(layouts, parser)}
         self.layout_configs = {key: val if isinstance(val, LayoutConfig) else LayoutConfig(*val) for key, val in configs.items()}
-        # Read now, so that a missing or broken layout file fails before anything moves
-        self._layout_widgets = {
-            key: json.loads(Path(layout_config.layout_path).read_text(encoding="utf-8"))
-            for key, layout_config in self.layout_configs.items()
-            if layout_config.layout_path is not None
-        }
-        self._layout_axes = {key: layout_axes(widgets) for key, widgets in self._layout_widgets.items()}
 
         # Shared between threads: guard with _lock
         self._lock = threading.Lock()
@@ -272,19 +274,17 @@ class MobileIODevice(InputDevice[I]):
             return
 
         layout_config = self.layout_configs[self._wanted_key]
-        if layout_config.layout_path is not None:
-            print(f'Sending layout to Mobile IO: "{layout_config.layout_path}"')
-            msg, color = self._status()
-            layout = compose_layout(self._layout_widgets[self._wanted_key], msg, color)
-            if not self.m.send_layout(layout=layout):
-                print("[mobileIO] Layout not confirmed, retrying")
-                self._retry_at = monotonic() + self.LAYOUT_RETRY_S
-                return
-            print("[mobileIO] " + msg)
-            self._sent_status = (msg, color)
-            # A new layout clears the button rings: send them again
-            self._sent_outputs = {}
-            self._retry_at = 0.0
+        print(f'Sending layout to Mobile IO: "{layout_config.layout_path}"')
+        msg, color = self._status()
+        if not self.m.send_layout(layout=compose_layout(layout_config.widgets, msg, color)):
+            print("[mobileIO] Layout not confirmed, retrying")
+            self._retry_at = monotonic() + self.LAYOUT_RETRY_S
+            return
+        print("[mobileIO] " + msg)
+        self._sent_status = (msg, color)
+        # A new layout clears the button rings: send them again
+        self._sent_outputs = {}
+        self._retry_at = 0.0
         self.active_key, self._wanted_key = self._wanted_key, None
 
     def _flush_button_outputs(self):
@@ -347,7 +347,7 @@ class MobileIODevice(InputDevice[I]):
             self._wanted_key, self._retry_at = key, 0.0
             return self._idle_inputs()
         # The first sample after a layout change can still be from the previous layout, with NaN on axes it didn't have
-        if any(np.isnan(m.get_axis_state(axis)) for axis in self._layout_axes.get(self.active_key, ())):
+        if any(np.isnan(m.get_axis_state(axis)) for axis in layout_config.axes):
             return self._idle_inputs()
         return layout_config.parser(m)
 

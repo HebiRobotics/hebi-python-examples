@@ -331,7 +331,9 @@ def test_status_text_is_sent_inside_the_layout(demo):
     # Not appended again afterwards, which would take another two sends
     assert [kind for kind, _ in demo.tablet.sent] == ["layout"]
     # The loaded layout isn't modified, and later changes are still sent
-    assert all(w["parameters"]["text"] == [""] for w in demo.device._layout_widgets[demo.device.active_key] if w["type"] == "text display")
+    assert all(
+        w["parameters"]["text"] == [""] for w in demo.device.layout_configs[demo.device.active_key].widgets if w["type"] == "text display"
+    )
     demo.tablet.sent.clear()
     demo.device.voltage = 32.5
     demo.poll()
