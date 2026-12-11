@@ -54,6 +54,45 @@ class ArmJoystickInputs(ArmInputs):
         return cls(delta_xyz=np.zeros(3), delta_rot_xyz=np.zeros(3))
 
 
+@dataclass(frozen=True)
+class JogSpeeds:
+    """How far the end effector moves per control cycle at full stick: ``xy`` and ``z`` in meters, ``rotate`` (tilt)
+    and ``wrist`` (twist) in radians."""
+
+    xy: float
+    z: float
+    rotate: float
+    wrist: float
+
+
+def jog_inputs(
+    *,
+    speeds: JogSpeeds,
+    forward: float,
+    right: float,
+    up: float,
+    tilt_up: float,
+    tilt_right: float,
+    twist: float,
+    **arm_inputs,
+) -> ArmJoystickInputs:
+    """Arm inputs from controls in [-1, 1], each positive the way its name says, at ``speeds``.
+
+    :param forward: Move the end effector forward (+x).
+    :param right: Move it right (-y).
+    :param up: Move it up (+z).
+    :param tilt_up: The rotating stick pushed up: rotate about +x.
+    :param tilt_right: The rotating stick pushed right: rotate about -y.
+    :param twist: Turn the wrist (about +z).
+    :param arm_inputs: The other ``ArmInputs`` fields, e.g. ``home`` and ``gripper_toggle``.
+    """
+    return ArmJoystickInputs(
+        delta_xyz=[speeds.xy * forward, -speeds.xy * right, speeds.z * up],
+        delta_rot_xyz=[speeds.rotate * tilt_up, -speeds.rotate * tilt_right, speeds.wrist * twist],
+        **arm_inputs,
+    )
+
+
 @dataclass(eq=False)
 class JoystickTeleopState(ControllerState["ArmJoystickController"]):
     joint_target: NDArray[np.float64] = field(init=False)
@@ -145,18 +184,23 @@ QUIT_BUTTON = 4
 LAYOUT_FILE = CONFIG_DIR / "layouts" / "joystick_control_sm.json"
 
 
+JOG_SPEEDS = JogSpeeds(xy=0.25, z=0.1, rotate=0.5, wrist=0.75)
+
+
 def parse_mobile_feedback(m: MobileIO) -> ArmJoystickInputs:
     """The arm inputs from a Mobile IO sample (the controls of ``LAYOUT_FILE``)."""
-    arm_dz = 0.0
-    if m.get_button_state(6):
-        arm_dz = 0.1
-    elif m.get_button_state(8):
-        arm_dz = -0.1
-
-    return ArmJoystickInputs(
+    axis = m.get_axis_state
+    # b6 raises, b8 lowers (b6 wins if both are held)
+    up = 1.0 if m.get_button_state(6) else -1.0 if m.get_button_state(8) else 0.0
+    return jog_inputs(
+        speeds=JOG_SPEEDS,
+        forward=axis(8),
+        right=axis(7),
+        up=up,
+        tilt_up=axis(1),
+        tilt_right=axis(2),
+        twist=axis(3),
         home=bool(m.get_button_state(1)),
-        delta_xyz=[0.25 * m.get_axis_state(8), -0.25 * m.get_axis_state(7), arm_dz],
-        delta_rot_xyz=[0.5 * m.get_axis_state(1), -0.5 * m.get_axis_state(2), 0.75 * m.get_axis_state(3)],
         gripper_closed=bool(m.get_button_state(7)),
     )
 
