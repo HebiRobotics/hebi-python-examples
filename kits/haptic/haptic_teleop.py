@@ -50,6 +50,7 @@ import yaml
 from hebi.experimental import HapticArm
 
 from kits.arms.pose_teleop import PoseInputs, PoseTeleopController, PoseTeleopState, base_frame_mapping, home_elbow_seed
+from kits.common.input_device import InputDevice
 
 from .force_feedback import HapticForceFeedback, PositionErrorForce, stop_haptic
 from .haptic_input import HapticBindings, HapticInputReader
@@ -81,7 +82,7 @@ def create_force_feedback(haptic: HapticArm, stiffness: float = 100.0, obstacles
     return HapticForceFeedback(haptic, PositionErrorForce(stiffness=stiffness), obstacles)
 
 
-class HapticPoseDevice:
+class HapticPoseDevice(InputDevice[PoseInputs]):
     """A HEBI haptic arm as the input device for a pose teleop controller (see ``create_arm_controller``).
 
     Reads the handle pose and buttons (``HapticInputReader``) every ``period``
@@ -89,6 +90,7 @@ class HapticPoseDevice:
     A ``quit`` binding, if the config has one, ends ``run``; so does Ctrl+C.
     A ``teleop`` binding that toggles is turned off whenever the arm leaves
     teleop (home, fault, dropout, docking), so the next press always starts it.
+    The force is sent by the controller's update handler, so there is nothing to flush.
     """
 
     def __init__(self, haptic: HapticArm, bindings: HapticBindings, force_feedback: HapticForceFeedback, period: float = 0.01):
@@ -120,9 +122,6 @@ class HapticPoseDevice:
     def poll(self) -> PoseInputs | None:
         sleep(self.period)
         return self.reader.read()
-
-    def flush(self):
-        pass  # the force is sent by the controller's update handler
 
     def close(self):
         stop_haptic(self.haptic)

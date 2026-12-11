@@ -26,7 +26,7 @@ import hebi
 import yaml
 
 from kits.common.config import add_config_argument, config_arg_parser, find_config, load_config
-from kits.common.input_device import run
+from kits.common.input_device import InputDevice, run
 from kits.haptic.haptic_input import HandleAxis
 from kits.haptic.haptic_teleop import CONFIG_DIR as HAPTIC_CONFIG_DIR
 from kits.haptic.haptic_teleop import create_arm_controller, open_haptic_device
@@ -72,7 +72,7 @@ class OmniBaseAxes:
         return chassis_velocity(read(self.forward), read(self.left), read(self.ccw))
 
 
-class RosieHapticDevice:
+class RosieHapticDevice(InputDevice[tuple]):
     """The haptic arm as Rosie's input device: the handle's axes drive the base, and its pose the arm, if there is one.
 
     For ``run([base_control])`` or ``run([base_control, arm_control])``: each

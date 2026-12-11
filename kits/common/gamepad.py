@@ -8,19 +8,19 @@ Find it with :func:`~kits.common.mobile_io.wait_for_mobile_io`.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Generic, TypeVar
+from typing import TYPE_CHECKING, TypeVar
+
+from kits.common.input_device import InputDevice
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable
 
     from hebi._internal.mobile_io import MobileIO
-
-    from kits.common.state_machine import Controller
 
 I = TypeVar("I")
 
 
-class GamepadDevice(Generic[I]):
+class GamepadDevice(InputDevice[I]):
     """A gamepadIO as the :class:`~kits.common.input_device.InputDevice` for one controller.
 
     ``parser`` turns each sample into the controller's inputs. There is nothing to show on a
@@ -35,22 +35,9 @@ class GamepadDevice(Generic[I]):
         self.m = m
         self.parser = parser
         self.timeout_ms = timeout_ms
-        self.quit_requested = False
-
-    def attach(self, controllers: Controller[Any, Any] | Sequence[Controller[Any, Any]]) -> None:
-        """Nothing to show on a gamepad."""
-
-    def start(self) -> None:
-        """Nothing to send to a gamepad."""
 
     def poll(self) -> I | None:
         """The next sample's inputs, or ``None`` if none arrived (the controller's input timeout counts those)."""
         if not self.m.update(self.timeout_ms):
             return None
         return self.parser(self.m)
-
-    def flush(self) -> None:
-        """Nothing to send to a gamepad."""
-
-    def close(self) -> None:
-        """Nothing to leave behind on a gamepad."""

@@ -41,18 +41,20 @@ class InputDevice(Protocol[I]):
     :meth:`attach` runs once, before anything starts. :meth:`start`,
     :meth:`poll`, :meth:`flush` and :meth:`close` run on the main thread
     (see :func:`run`).
+
+    The kits' devices subclass it: they then only need :meth:`poll`, and
+    override the rest where they have something to do. Being a Protocol, a
+    class with these methods also works with ``run`` without subclassing it.
     """
 
     #: Set when the operator asks to quit (e.g. a quit button); ``run`` then stops.
-    quit_requested: bool
+    quit_requested: bool = False
 
     def attach(self, controllers: Controller[Any, Any] | Sequence[Controller[Any, Any]]) -> None:
         """Given what ``run`` was given (a controller, or a sequence of them), add the handlers the device needs to show their state (labels, force feedback)."""
-        ...
 
     def start(self) -> None:
         """Start anything the device runs in the background. Called before the controllers start."""
-        ...
 
     def poll(self) -> I | None:
         """The next input sample, or ``None`` if none arrived (the controllers' input timeouts count those).
@@ -61,15 +63,13 @@ class InputDevice(Protocol[I]):
         code that reads the device's inputs: some devices consume button
         events when read.
         """
-        ...
+        raise NotImplementedError
 
     def flush(self) -> None:
         """Send anything the controllers' handlers asked to show on the device. Called after every ``poll``."""
-        ...
 
     def close(self) -> None:
         """Leave the device safe and stop its background work. Called last, also after an error."""
-        ...
 
 
 def as_controller_list(controllers: Controller[Any, Any] | Sequence[Controller[Any, Any]]) -> list[Controller[Any, Any]]:
@@ -134,7 +134,7 @@ def _feed(controllers: Controller[Any, Any] | Sequence[Controller[Any, Any]], gr
             controller.receive_inputs(controller_inputs)
 
 
-class DeviceGroup:
+class DeviceGroup(InputDevice[tuple[Any, ...]]):
     """Several input devices as one, for :func:`run`, e.g. one Mobile IO for a base and another for an arm::
 
         run([base_control, arm_control], DeviceGroup((base_device, 1), arm_device))

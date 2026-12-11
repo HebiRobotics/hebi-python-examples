@@ -10,12 +10,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic, sleep
-from typing import TYPE_CHECKING, Any, Generic, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 import numpy as np
 from hebi.util import create_mobile_io
 
-from kits.common.input_device import as_controller_list
+from kits.common.input_device import InputDevice, as_controller_list
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Hashable, Sequence
@@ -103,7 +103,7 @@ I = TypeVar("I")
 _ONLY_LAYOUT = "layout"  # the key of a device's only layout
 
 
-class MobileIODevice(Generic[I]):
+class MobileIODevice(InputDevice[I]):
     """A phone or tablet running Mobile IO, as the :class:`~kits.common.input_device.InputDevice` for a demo.
 
     Owns the Mobile IO: the layout on screen, the status text and LED, labels
