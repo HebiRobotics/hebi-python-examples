@@ -52,6 +52,4 @@ user_data:
   underdamped_kp: [100, 100, 0, 5, 5, 1] # (N/m) or (Nm/rad)
   underdamped_kd: [0, 0, 0, 0, 0, 0] # (N/(m/sec)) or (Nm/(rad/sec))
 
-  mobile_io_family: "Arm"
-  mobile_io_name: "mobileIO"
   mobile_io_layout: "layouts/ex_impedance_control_damping.json"

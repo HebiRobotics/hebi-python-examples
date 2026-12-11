@@ -18,8 +18,9 @@ class Igor2Config(object):
             self.command_lifetime = config['command_lifetime']
             self.feedback_frequency = config['feedback_frequency']
             
-            self._mobile_io_name = config['mobile_io_name']
-            self._mobile_io_family = config['mobile_io_family']
+            # The Mobile IO is looked for in Igor's family, named mobileIO, unless the config says otherwise
+            self._mobile_io_name = config.get('mobile_io_name', 'mobileIO')
+            self._mobile_io_family = config.get('mobile_io_family', self.family)
             self._mobile_io_frequency = config['mobile_io_frequency']
 
             self.lean_p = config['lean_p']

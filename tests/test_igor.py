@@ -78,3 +78,14 @@ def test_igor_handler_reads_the_run_layout():
     handler(sample({ji.I_TERM_AXIS: math.nan}, {ji.QUIT_BUTTON: 1}))
     assert igor.chassis.calls["set_i_term_adjustment"] == (-1,), "no I-term slider on screen: no I term"
     assert igor.calls["request_stop"] == ()
+
+
+def test_igor_finds_its_mobile_io_in_its_family():
+    """Igor's configs don't name the Mobile IO: it is looked for in Igor's family, named mobileIO."""
+    from pathlib import Path
+
+    from kits.igor2.components.configuration import Igor2Config
+
+    for config in sorted((Path(ji.__file__).parent.parent / "resources").glob("config*.yml")):
+        cfg = Igor2Config(str(config))
+        assert (cfg._mobile_io_family, cfg._mobile_io_name) == (cfg.family, "mobileIO"), config.name

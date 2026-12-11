@@ -41,24 +41,19 @@ def wait_for_mobile_io(lookup, family: str, name: str = 'mobileIO'):
 
 
 def create_mobile_io_from_config(config: 'HebiConfig', lookup):
+    """Find the Mobile IO and send it the layout in ``user_data`` ``mobile_io_layout``.
 
-    cfg_dir = config.config_location
-    required_keys = {'mobile_io_family', 'mobile_io_name', 'mobile_io_layout'}
+    The Mobile IO is looked for in the arm's family, named ``mobileIO``; ``mobile_io_family`` and
+    ``mobile_io_name`` in ``user_data`` override those.
+    """
+    user_data = config.user_data or {}
+    layout = user_data.get('mobile_io_layout')
+    if not isinstance(layout, str):
+        raise ValueError('HEBI config "user_data" must give "mobile_io_layout", the Mobile IO layout file')
 
-    # Validate the mobile_io configuration
-    if config.user_data is None:
-        raise ValueError(f'HEBI config "user_data" field must contain the keys: {required_keys}')
-
-    if not set(required_keys).issubset(config.user_data.keys()):
-        raise ValueError(f'HEBI config "user_data" field must contain the keys: {required_keys}')
-
-    # Check that all required fields are present and are non-empty strings
-    if not all(isinstance(config.user_data[key], str) for key in required_keys):
-        raise TypeError(f'HEBI config "user_data"\'s {required_keys} fields must contain strings, not parseable as strings')
-
-    family = config.user_data['mobile_io_family']
-    name = config.user_data['mobile_io_name']
-    layout_file = os.path.join(cfg_dir, config.user_data['mobile_io_layout'])
+    family = user_data.get('mobile_io_family', config.families[0])
+    name = user_data.get('mobile_io_name', 'mobileIO')
+    layout_file = os.path.join(config.config_location, layout)
 
     # Set up Mobile IO from config
     mobile_io = wait_for_mobile_io(lookup, family, name)

@@ -21,17 +21,17 @@ parser.add_argument('--mobile-io', action='store_true', default=True, dest='mobi
 parser.add_argument('--mobile-io-frequency', default=200.0, dest='mobile_io_freq',
                     help='Feedback frequency of Mobile IO group. Ignored if not controlling Igor using a Mobile IO device.')
 parser.add_argument('--mobile-io-family', type=str, default=None, dest='mobile_io_family',
-                    help='The Mobile IO app family.')
+                    help="The Mobile IO app family. Default: Daisy's family.")
 parser.add_argument('--mobile-io-name', type=str, default=None, dest='mobile_io_name',
-                    help='The Mobile IO app name.')
+                    help='The Mobile IO app name. Default: mobileIO.')
 
 args = parser.parse_args()
 
-io_fam = args.mobile_io_family or 'Daisy'
-io_name = args.mobile_io_name or 'mobileIO'
-
 from components.configuration import HexapodConfig, Parameters
 daisy_config = HexapodConfig(args.imitation)
+
+io_fam = args.mobile_io_family or daisy_config.family
+io_name = args.mobile_io_name or 'mobileIO'
 daisy_parameters = Parameters()
 
 from math import isfinite

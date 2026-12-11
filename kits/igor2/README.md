@@ -19,7 +19,7 @@ Simply run the `igor2_demo.py` file located at `kits/igor2`. You can run this in
 python3 igor2_demo.py
 ```
 
-**Note:** By default, the demo will look for a Mobile IO device with family `T-gor` and name `mobileIO`. This is configurable by changing the relevant fields in the `resources/config.yml` file, or creating your own config file and changing the file referenced in `igor2_demo.py`.
+**Note:** By default, the demo will look for a Mobile IO device in Igor's family (`T-gor`) named `mobileIO`. To use another, set `mobile_io_family` and `mobile_io_name` in the `resources/config.yml` file, or creating your own config file and changing the file referenced in `igor2_demo.py`.
 
 ## Controls
 

@@ -41,6 +41,4 @@ plugins:
     i_clamp: [10, 10, 10, 1, 1, 1] # max value
 
 user_data:
-  mobile_io_family: "Arm"
-  mobile_io_name: "mobileIO"
   mobile_io_layout: "layouts/ex_impedance_control_fixed.json"

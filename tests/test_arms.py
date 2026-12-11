@@ -595,3 +595,22 @@ def test_rosie_gripper_efforts_match_config(imitation, lookup):
     assert np.isclose(gripper.command.effort[0], cfg.user_data["gripper_close_effort"])
     gripper.open()
     assert np.isclose(gripper.command.effort[0], cfg.user_data["gripper_open_effort"])
+
+
+# ---------------------------------------------------------------- hebi_util (plain example scripts)
+def test_plain_scripts_find_the_mobile_io_in_the_arms_family(monkeypatch):
+    """create_mobile_io_from_config looks in the arm's family for mobileIO; user_data mobile_io_family/name override that."""
+    monkeypatch.syspath_prepend(str(REPO_ROOT / "kits" / "arms"))
+    import hebi_util
+
+    found = []
+    phone = SimpleNamespace(resetUI=lambda: None, send_layout=lambda **kw: True, update=lambda *a: True)
+    monkeypatch.setattr(hebi_util, "wait_for_mobile_io", lambda lookup, family, name: found.append((family, name)) or phone)
+
+    cfg = hebi.config.load_config(str(ARMS_CONFIG / "ex_AR_kit.cfg.yaml"))
+    assert hebi_util.create_mobile_io_from_config(cfg, None) is phone
+    assert found[-1] == (cfg.families[0], "mobileIO")
+
+    cfg.user_data.update(mobile_io_family="Other", mobile_io_name="tablet")
+    hebi_util.create_mobile_io_from_config(cfg, None)
+    assert found[-1] == ("Other", "tablet")

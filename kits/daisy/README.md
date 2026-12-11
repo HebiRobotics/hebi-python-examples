@@ -27,7 +27,7 @@ python3 daisy.py
 
 **Only Python 3 is supported.** Python 2 has been discontinued. Please upgrade to run this demo!
 
-**Note:** By default, the demo will look for a Mobile IO device with family `HEBI` and name `Mobile IO`. You can change the family and name with `--mobile-io-family` and `--mobile-io-name`.
+**Note:** By default, the demo will look for a Mobile IO device in Daisy's family (`Daisy`) named `mobileIO`. You can change the family and name with `--mobile-io-family` and `--mobile-io-name`.
 
 ## Coordinate frame convention
 
