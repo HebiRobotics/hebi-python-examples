@@ -112,3 +112,19 @@ def test_ar_arm_demo_works_with_older_scipy():
     ]:
         tree = ast.parse((KITS / path).read_text())
         assert not any(isinstance(n, ast.keyword) and n.arg == "scalar_first" for n in ast.walk(tree)), path
+
+
+def test_doubled_joint_is_built_by_keyword():
+    """DoubledJoint (and its DoubledJointMirror alias) takes only keyword arguments in hebi-py 2.16.4:
+    `DoubledJointMirror(1, mirror_group)` raised TypeError in the advanced MAPS demos. (The Tready MAPS demo in kits
+    made the same call until it was rewritten.)"""
+    positional = []
+    for path in sorted((REPO_ROOT / "advanced").rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if (
+                isinstance(node, ast.Call)
+                and getattr(node.func, "attr", getattr(node.func, "id", None)) in ("DoubledJoint", "DoubledJointMirror")
+                and node.args
+            ):
+                positional.append(f"{path.relative_to(REPO_ROOT)}:{node.lineno}")
+    assert not positional

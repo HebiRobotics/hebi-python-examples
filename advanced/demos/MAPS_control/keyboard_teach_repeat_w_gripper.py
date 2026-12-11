@@ -29,7 +29,7 @@ while mirror_group is None:
 # mirror the position/velocity/effort of module 1 ('J2A_shoulder1') to the module
 # in the mirror group ('J2B_shoulder1')
 # Keeps the two modules in the double shoulder bracket in sync
-arm.add_plugin(hebi.arm.DoubledJointMirror(1, mirror_group))
+arm.add_plugin(hebi.arm.DoubledJoint(index=1, group=mirror_group, mirror=True))
 
 arm.load_gains(gains_file)
 

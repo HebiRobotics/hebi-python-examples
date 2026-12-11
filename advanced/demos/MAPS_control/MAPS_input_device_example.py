@@ -279,7 +279,7 @@ if __name__ == "__main__":
     # mirror the position/velocity/effort of module 1 ('J2A_shoulder1') to the module
     # in the mirror group ('J2B_shoulder1')
     # Keeps the two modules in the double shoulder bracket in sync
-    output_arm.add_plugin(hebi.arm.DoubledJointMirror(1, mirror_group))
+    output_arm.add_plugin(hebi.arm.DoubledJoint(index=1, group=mirror_group, mirror=True))
 
     output_arm.load_gains('gains/A-2303-01.xml')
     # need to update the gains for the mirror group also
