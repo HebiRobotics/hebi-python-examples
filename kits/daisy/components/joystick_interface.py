@@ -1,23 +1,57 @@
 import os
 import typing
 
-from kits.common.mobile_io import send_layout_until_acked
+from kits.common.mobile_io import send_layout_until_acked, set_mobile_io_instructions
 
 if typing.TYPE_CHECKING:
+    from collections.abc import Callable
+
     import hebi
+    from hebi._internal.mobile_io import MobileIO
 
     from .hexapod import Hexapod
 
 
 LAYOUT_FILE = os.path.join(os.path.dirname(__file__), '..', 'layout', 'daisy.json')
+STARTUP_LAYOUT_FILE = os.path.join(os.path.dirname(__file__), '..', 'layout', 'daisy_startup.json')
 
-# Mobile IO channels, matching the layout file
+# Mobile IO channels, matching the layout files
 STANCE_BUTTON = 1  # toggle: stance mode / step mode
+STAND_UP_BUTTON = 2  # startup layout only: starts the stand-up sequence
 QUIT_BUTTON = 8
 ROTATE_AXIS = 1  # left joystick, horizontal
 HEIGHT_AXIS = 4  # slider
 TRANSLATE_Y_AXIS = 7  # right joystick, horizontal
 TRANSLATE_X_AXIS = 8  # right joystick, vertical
+
+
+# ------------------------------------------------------------------------------
+# Startup
+# ------------------------------------------------------------------------------
+
+
+def wait_for_stand_up(mio: 'MobileIO', keep_waiting: 'Callable[[], bool]') -> bool:
+    """Show the startup layout and wait for the operator to press Stand Up.
+
+    Returns ``True`` on Stand Up; ``False`` on Quit, or once ``keep_waiting()``
+    is false (e.g. Ctrl+C). Daisy isn't commanded meanwhile. A press only
+    counts once the button has been seen released on the startup layout, so a
+    button held from before can't start Daisy. Without Mobile IO feedback it
+    keeps waiting.
+    """
+    send_layout_until_acked(mio, STARTUP_LAYOUT_FILE)
+    set_mobile_io_instructions(mio, "Press Stand Up to start Daisy")
+    released = False
+    while keep_waiting():
+        if not mio.update(timeout_ms=100):
+            continue
+        if mio.get_button_state(QUIT_BUTTON):
+            return False
+        pressed = bool(mio.get_button_state(STAND_UP_BUTTON))
+        if pressed and released:
+            return True
+        released = released or not pressed
+    return False
 
 
 # ------------------------------------------------------------------------------

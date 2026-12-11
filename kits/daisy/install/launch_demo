@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 
 ./hebi_demo_wait_for_connected
-python3 ./hebi-python-examples/kits/daisy/daisy.py
+PYTHONPATH=./hebi-python-examples python3 -m kits.daisy.daisy daisy.cfg.yaml

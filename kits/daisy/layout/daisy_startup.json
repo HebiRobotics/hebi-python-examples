@@ -1,0 +1,36 @@
+[
+    {
+        "id": "b2",
+        "channels": [
+            "b2"
+        ],
+        "type": "button",
+        "x": 0.0,
+        "y": 0.0,
+        "width": 0.3,
+        "height": 0.3,
+        "parameters": {
+            "text": [
+                "Stand Up"
+            ],
+            "mode": "momentary"
+        }
+    },
+    {
+        "id": "b8",
+        "channels": [
+            "b8"
+        ],
+        "type": "button",
+        "x": 0.94,
+        "y": -0.5,
+        "width": 0.15,
+        "height": 0.15,
+        "parameters": {
+            "text": [
+                "Quit"
+            ],
+            "mode": "momentary"
+        }
+    }
+]

@@ -140,7 +140,7 @@ class Leg:
             try:
                 # Note: C++ uses column pivoted householder QR to solve here. Not sure if the additional precision is necessary
                 velocities = np.array(solve(jacobian_ee[0:3, :], self._stance_vel_xyz), dtype=float32)
-            except LinAlgError as lin:
+            except LinAlgError:
                 velocities = np.zeros(Leg.joint_count, dtype=float32)
 
         return angles, velocities
@@ -198,7 +198,7 @@ class Leg:
             try:
                 # Note: C++ uses column pivoted householder QR to solve here. Not sure if the additional precision is necessary
                 self._commanded_velocities[:] = solve(jacobian_ee[0:3, :], self._stance_vel_xyz)
-            except LinAlgError as lin:
+            except LinAlgError:
                 self._commanded_velocities.fill(0.0)
 
         self._on_state_computed(angles, self._commanded_velocities, self._commanded_efforts, self)

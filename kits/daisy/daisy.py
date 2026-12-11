@@ -1,73 +1,66 @@
-#!/usr/bin/env python3
+"""Daisy, the HEBI X-Series hexapod, driven from a Mobile IO.
 
-import os
-import sys
+    python -m kits.daisy.daisy daisy.cfg.yaml
 
-# ------------------------------------------------------------------------------
-# Add the root folder of the repository to the search path for modules
-root_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
-sys.path = [root_path] + sys.path
-# ------------------------------------------------------------------------------
+The config is a path, or a file name in kits/daisy/resources.
+"""
 
-# ------------------------------------------------------------------------------
-# Configuration
-# ------------------------------------------------------------------------------
+from __future__ import annotations
 
-import argparse
-parser = argparse.ArgumentParser()
-parser.add_argument('--imitation', action='store_true', default=False, dest='imitation',
-                    help='Use the imitation group API to not connect to physical modules on the network.')
-parser.add_argument('--mobile-io', action='store_true', default=True, dest='mobile_io', help='(ignored)')
-parser.add_argument('--mobile-io-frequency', default=200.0, dest='mobile_io_freq',
-                    help='Feedback frequency of Mobile IO group. Ignored if not controlling Igor using a Mobile IO device.')
-parser.add_argument('--mobile-io-family', type=str, default=None, dest='mobile_io_family',
-                    help="The Mobile IO app family. Default: Daisy's family.")
-parser.add_argument('--mobile-io-name', type=str, default=None, dest='mobile_io_name',
-                    help='The Mobile IO app name. Default: mobileIO.')
-
-args = parser.parse_args()
-
-from components.configuration import HexapodConfig, Parameters
-daisy_config = HexapodConfig(args.imitation)
-
-io_fam = args.mobile_io_family or daisy_config.family
-io_name = args.mobile_io_name or 'mobileIO'
-daisy_parameters = Parameters()
-
+import threading
 from math import isfinite
-if args.mobile_io_freq < 1.0 or not isfinite(args.mobile_io_freq):
-    print('ignoring specified Mobile IO feedback frequency {0}. Defaulting to 200Hz.'.format(args.mobile_io_freq))
-    fbk_freq = 200
-else:
-    fbk_freq = args.mobile_io_freq
+from pathlib import Path
+from typing import TYPE_CHECKING
 
-daisy_config.select_controller_by_mobile_io(io_fam, io_name, fbk_freq)
+from kits.common.config import add_config_argument, config_arg_parser, load_config
 
+from .components.configuration import HexapodConfig, Parameters
+from .components.hexapod import Hexapod
 
-# ------------------------------------------------------------------------------
-# Running
-# ------------------------------------------------------------------------------
+if TYPE_CHECKING:
+    import argparse
+    from collections.abc import Sequence
 
-from components.hexapod import Hexapod
-
-daisy = Hexapod(config=daisy_config, params=daisy_parameters)
-keep_running = True
+CONFIG_DIR = Path(__file__).parent / "resources"
 
 
-def stop_running_callback(*args):
-    global keep_running
-    keep_running = False
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    parser = config_arg_parser("Daisy hexapod, driven from a Mobile IO", CONFIG_DIR)
+    add_config_argument(parser, "config", "Daisy config, e.g. daisy.cfg.yaml")
+    parser.add_argument(
+        "--imitation", action="store_true", help="Use the imitation group API to not connect to physical modules on the network."
+    )
+    parser.add_argument(
+        "--mobile-io-frequency", type=float, default=200.0, dest="mobile_io_freq", help="Feedback frequency of the Mobile IO."
+    )
+    parser.add_argument("--mobile-io-family", help="The Mobile IO app family. Default: Daisy's family.")
+    parser.add_argument("--mobile-io-name", default="mobileIO", help="The Mobile IO app name. Default: mobileIO.")
+    return parser.parse_args(argv)
 
 
-daisy.add_on_stop_callback(stop_running_callback)
-daisy.start()
+def main(argv: Sequence[str] | None = None):
+    args = parse_args(argv)
+    cfg = load_config(args.config, CONFIG_DIR)
+    daisy_config = HexapodConfig(cfg, args.imitation)
 
-# The joystick has been initialized once `daisy.start()` returns
-controller = daisy.mobile_io
-if controller is None:
-    daisy.request_stop()
-    raise RuntimeError('Could not initialize controller for Daisy.')
+    if args.mobile_io_freq < 1.0 or not isfinite(args.mobile_io_freq):
+        print(f"ignoring specified Mobile IO feedback frequency {args.mobile_io_freq}. Defaulting to 200Hz.")
+        args.mobile_io_freq = 200.0
+    daisy_config.select_controller_by_mobile_io(args.mobile_io_family or daisy_config.family, args.mobile_io_name, args.mobile_io_freq)
 
-from time import sleep
-while keep_running:
-    sleep(1.0)
+    daisy = Hexapod(config=daisy_config, params=Parameters(cfg))
+    stopped = threading.Event()
+    daisy.add_on_stop_callback(lambda *_: stopped.set())
+    daisy.start()
+
+    # The Mobile IO has been found once `daisy.start()` returns
+    if daisy.mobile_io is None:
+        daisy.request_stop()
+        raise RuntimeError("Could not initialize controller for Daisy.")
+
+    while not stopped.wait(1.0):  # a timeout, so Ctrl+C gets through on every OS
+        pass
+
+
+if __name__ == "__main__":
+    main()
