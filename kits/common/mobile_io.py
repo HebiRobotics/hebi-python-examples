@@ -32,7 +32,7 @@ def wait_for_mobile_io(lookup: hebi.Lookup, family: str, name: str = "mobileIO",
     tries = 0
     while (m := create_mobile_io(lookup, family, name)) is None:
         try:
-            print("Waiting for mobileIO device to come online...")
+            print(f"Waiting for mobileIO device '{family}/{name}' to come online...")
             tries += 1
             if tries % reset_every == 0:
                 lookup.reset()
@@ -50,6 +50,16 @@ def set_mobile_io_instructions(mobile_io: MobileIO, message: str, color: str | N
     mobile_io.clear_text(blocking=False)
     mobile_io.add_text(message, blocking=False)
     print("[mobileIO] " + message)
+
+
+def send_layout_until_acked(mobile_io: MobileIO, layout_file: str | Path) -> None:
+    """Send a layout file, and send it again until the Mobile IO acknowledges it.
+
+    A send that isn't acknowledged may not have been applied, so the controls
+    on screen wouldn't be known. For demos without a :class:`MobileIODevice`.
+    """
+    while not mobile_io.send_layout(layout_file=str(layout_file)):
+        print("Mobile IO didn't acknowledge the layout, sending it again...")
 
 
 @dataclass

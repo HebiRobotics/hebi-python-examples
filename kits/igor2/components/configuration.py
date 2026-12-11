@@ -1,57 +1,4 @@
 import os, yaml
-import numpy as np
-
-# ------------------------------------------------------------------------------
-# Controller Mappings
-# ------------------------------------------------------------------------------
-
-# Map from mobile IO feedback object to controllable states
-class IgorControllerWrapper(object):
-    def __init__(self):
-        pass
-
-    def arm_vel_x(self, fbk):
-        return fbk[0].io.a.get_float(2)
-
-    def arm_vel_y(self, fbk):
-        return fbk[0].io.a.get_float(1)
-
-    def stance_height(self, fbk):
-        return fbk[0].io.a.get_float(3)
-
-    def wrist_vel(self, fbk):
-        return fbk[0].io.a.get_float(6)
-
-    def chassis_yaw(self, fbk):
-        return fbk[0].io.a.get_float(7)
-
-    def chassis_vel(self, fbk):
-        return fbk[0].io.a.get_float(8)
-
-    def exit_idle_mode(self, fbk):
-        return fbk[0].io.b.get_int(3)
-
-    def quit(self, fbk):
-        return fbk[0].io.b.get_int(1)
-
-    def balance_controller_toggle(self, fbk):
-        return fbk[0].io.b.get_int(2)
-
-    def soft_shutdown(self, fbk):
-        return fbk[0].io.b.get_int(4)
-
-    def lower_arm(self, fbk):
-        return fbk[0].io.b.get_int(8)
-
-    def raise_arm(self, fbk):
-        return fbk[0].io.b.get_int(6)
-
-    def i_term_adjust(self, fbk):
-        tmp = fbk[0].io.a.get_float(5)
-        # If this is called without the relevant slider on the screen, use the -1 value indicating no I term
-        if np.isnan(tmp):
-            return -1
-        return tmp
 
 # ------------------------------------------------------------------------------
 # Configuration
@@ -84,18 +31,11 @@ class Igor2Config(object):
             self.velocity_d = config['velocity_d']
 
             self.enable_logging = config['enable_logging']
-    
-        self.controller_mapping = IgorControllerWrapper()
 
     # Return a mobile IO object (blocking until it is found)
     def get_controller(self):
         import hebi
-        from time import sleep
-        lookup = hebi.Lookup()
-        mio = hebi.util.create_mobile_io(lookup, self._mobile_io_family, self._mobile_io_name)
-        while mio is None:
-            print(f'Could not find mobileIO on network with\nfamily: {self._mobile_io_family}\nname: {self._mobile_io_name}')
-            sleep(1)
-            mio = hebi.util.create_mobile_io(lookup, self._mobile_io_family, self._mobile_io_name)
+        from kits.common.mobile_io import wait_for_mobile_io
+        mio = wait_for_mobile_io(hebi.Lookup(), self._mobile_io_family, self._mobile_io_name)
         mio._group.feedback_frequency = self._mobile_io_frequency
         return mio

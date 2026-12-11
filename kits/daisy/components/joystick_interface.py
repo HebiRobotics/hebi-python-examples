@@ -1,11 +1,23 @@
-_last_toggle_value = 0
-import hebi
-
+import os
 import typing
 
+from kits.common.mobile_io import send_layout_until_acked
+
 if typing.TYPE_CHECKING:
+    import hebi
+
     from .hexapod import Hexapod
-    from hebi._internal.mobile_io import MobileIO
+
+
+LAYOUT_FILE = os.path.join(os.path.dirname(__file__), '..', 'layout', 'daisy.json')
+
+# Mobile IO channels, matching the layout file
+STANCE_BUTTON = 1  # toggle: stance mode / step mode
+QUIT_BUTTON = 8
+ROTATE_AXIS = 1  # left joystick, horizontal
+HEIGHT_AXIS = 4  # slider
+TRANSLATE_Y_AXIS = 7  # right joystick, horizontal
+TRANSLATE_X_AXIS = 8  # right joystick, vertical
 
 
 # ------------------------------------------------------------------------------
@@ -22,69 +34,31 @@ def deadzone_clip_scaled(hexapod, out_scale, dz_scale=1.0):
     return calculate
 
 
-def _get_pin_number_from_name(name):
-    # HACK: Do this a better way
-    return int(name[1:])
+def register_hexapod_event_handlers(hexapod: 'Hexapod'):
+    mio = hexapod.mobile_io
 
-
-def _set_mobile_io_gui_state(hexapod, controller_mapping):
-    body_height_pin = _get_pin_number_from_name(controller_mapping.translate_z_velocity)
-    toggle_mode_pin = _get_pin_number_from_name(controller_mapping.mode_selection)
-    quit_pin = _get_pin_number_from_name(controller_mapping.quit)
-
-    mio: 'MobileIO' = hexapod.mobile_io
-
-    mio.set_snap(body_height_pin, 0.001)
-    mio.set_axis_label(body_height_pin, 'height', blocking=False)
-    mio.set_button_mode(toggle_mode_pin, 1)
-    mio.set_button_label(toggle_mode_pin, 'Stance', blocking=False)
-    mio.set_button_label(quit_pin, 'Quit', blocking=False)
-
-
-def _add_event_handlers(hexapod: 'Hexapod', controller: 'MobileIO', controller_mapping):
-    # Shortcut closure to get around having to use functool.partial
-    def bind_to_method(method, *args):
-        def bound_meth(ts, val):
-            method(*args, ts, val)
-        return bound_meth
-
-    #def reset_mobile_io_gui_state():
-    #    hexapod.mobile_io.resetUI()
-
-    hexapod.add_on_stop_callback(lambda: hexapod.mobile_io.resetUI())
-
-    _set_mobile_io_gui_state(hexapod, controller_mapping)
+    send_layout_until_acked(mio, LAYOUT_FILE)
+    hexapod.add_on_stop_callback(lambda: mio.resetUI())
 
     translation_vel_calc = deadzone_clip_scaled(hexapod, 0.175)
     rotation_vel_calc = deadzone_clip_scaled(hexapod, 0.4)
+    last_stance_value = 0
 
     def feedback_handler(fbk: 'hebi.GroupFeedback'):
-        global _last_toggle_value
-        pressed = fbk[0].io.b.get_int(int(controller_mapping.mode_selection[-1]))
-        if fbk[0].io.b.get_int(int(controller_mapping.quit[-1])) == 1:
+        nonlocal last_stance_value
+        io = fbk[0].io
+        stance_value = io.b.get_int(STANCE_BUTTON)
+        if io.b.get_int(QUIT_BUTTON) == 1:
             hexapod.request_stop()
-        elif pressed != _last_toggle_value:
+        elif stance_value != last_stance_value:
             hexapod.toggle_mode()
-            _last_toggle_value = pressed
+            last_stance_value = stance_value
         else:
-            vel_x = translation_vel_calc(fbk[0].io.a.get_float(int(controller_mapping.translate_x_velocity[-1])))
-            vel_y = translation_vel_calc(fbk[0].io.a.get_float(int(controller_mapping.translate_y_velocity[-1])))
-            vel_z = translation_vel_calc(fbk[0].io.a.get_float(int(controller_mapping.translate_z_velocity[-1])))
-
-            rot_vel_y = rotation_vel_calc(fbk[0].io.a.get_float(int(controller_mapping.pitch_velocity[-1])))
-            rot_vel_z = rotation_vel_calc(fbk[0].io.a.get_float(int(controller_mapping.rotation_velocity[-1])))
-
-            hexapod.set_translation_velocity_x(vel_x)
+            hexapod.set_translation_velocity_x(translation_vel_calc(io.a.get_float(TRANSLATE_X_AXIS)))
             # Y is flipped because the joystick XY frame is left handed
             # if Z is up (which is what's intuitive)
-            hexapod.set_translation_velocity_y(-vel_y)
-            hexapod.set_translation_velocity_z(vel_z)
+            hexapod.set_translation_velocity_y(-translation_vel_calc(io.a.get_float(TRANSLATE_Y_AXIS)))
+            hexapod.set_translation_velocity_z(translation_vel_calc(io.a.get_float(HEIGHT_AXIS)))
+            hexapod.set_rotation_velocity_z(rotation_vel_calc(io.a.get_float(ROTATE_AXIS)))
 
-            #hexapod.set_rotation_velocity_y(rot_vel_y)
-            hexapod.set_rotation_velocity_z(rot_vel_z)
-
-    controller._group.add_feedback_handler(feedback_handler)
-
-
-def register_hexapod_event_handlers(hexapod: 'Hexapod'):
-    _add_event_handlers(hexapod, hexapod.mobile_io, hexapod.config.controller_mapping)
+    mio._group.add_feedback_handler(feedback_handler)

@@ -23,7 +23,7 @@ python3 igor2_demo.py
 
 ## Controls
 
-The demo provides default mappings for the MobileIO controller. You can modify them, if needed, by editing the `components/configuration.py` file directly and also updating the `layout/run.json` and `layout/idle.json` MobileIO layout configuration files.
+The demo sends the MobileIO layouts in [layout/idle.json](layout/idle.json) and [layout/run.json](layout/run.json). To change the controls, edit those files and the channel numbers at the top of [components/joystick_interface.py](components/joystick_interface.py).
 
 The exact layout of the application may appear slightly different on your device than what is shown, but the behavior should match:
 ![mobile io igor](resources/mobile_io_igor.jpg)
