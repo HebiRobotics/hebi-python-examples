@@ -68,7 +68,7 @@ if __name__ == "__main__":
     device = TreadyMobileIO(
         m,
         {
-            TreadyStartupState: (LAYOUT_DIR / "TreadwardStartupController.json", parse_startup_mode),
+            TreadyStartupState: LayoutConfig(LAYOUT_DIR / "TreadwardStartupController.json", parse_startup_mode),
             TreadyTeleopState: LayoutConfig(
                 LAYOUT_DIR / "TreadwardARArmController.json", parse_drive_mode, button_outputs=None if gripper is None else gripper_ring
             ),

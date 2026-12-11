@@ -116,7 +116,7 @@ if __name__ == "__main__":
     device = TreadyMobileIO(
         m,
         {
-            TreadyStartupState: (LAYOUT_DIR / "TreadwardStartupController.json", parse_startup_mode),
+            TreadyStartupState: LayoutConfig(LAYOUT_DIR / "TreadwardStartupController.json", parse_startup_mode),
             **make_teleop_layout_configs(LAYOUT_DIR / "TreadwardJoystickArmController.json", LAYOUT_DIR / arm_layout, gripper_ring),
         },
         quit_button=QUIT_BTN,

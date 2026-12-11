@@ -10,6 +10,8 @@ import pytest
 from conftest import unique_family
 from tready_support import CONFIG_DIR, FakeTablet, assert_no_motion, copy_layout
 
+from kits.common.mobile_io import LayoutConfig
+
 
 @pytest.fixture
 def tready(imitation, fake_mobile_io, monkeypatch):
@@ -50,11 +52,11 @@ def tready(imitation, fake_mobile_io, monkeypatch):
     device = TreadyMobileIO(
         fake_mobile_io,
         {
-            tb.TreadyStartupState: (
+            tb.TreadyStartupState: LayoutConfig(
                 CONFIG_DIR / "layouts" / "TreadwardStartupController.json",
                 update_startup_mode,
             ),
-            tb.TreadyTeleopState: (
+            tb.TreadyTeleopState: LayoutConfig(
                 CONFIG_DIR / "layouts" / "TreadwardDriveController.json",
                 update_drive_mode,
             ),
@@ -439,7 +441,7 @@ def test_quit_is_the_demos_button(tmp_path):
 
     tablet = FakeTablet()
     layout = copy_layout(tmp_path, "drive.json", "TreadwardDriveController.json")
-    device = mm.TreadyMobileIO(tablet.m, {TreadyTeleopState: (layout, lambda m: ("parsed",))}, quit_button=5)
+    device = mm.TreadyMobileIO(tablet.m, {TreadyTeleopState: LayoutConfig(layout, lambda m: ("parsed",))}, quit_button=5)
     device.base_transition_handler(SimpleNamespace(), object.__new__(TreadyTeleopState))
     assert device.poll(0.0) == ("parsed",)
     tablet.confirms = False
@@ -461,7 +463,7 @@ def test_tready_mobile_io_status_is_the_battery_then_the_base_and_payload_lines(
     layout = copy_layout(tmp_path, "drive.json", "TreadwardDriveController.json")
     device = mm.TreadyMobileIO(
         tablet.m,
-        {TreadyTeleopState: (layout, lambda m: (TreadyInputs(),))},
+        {TreadyTeleopState: LayoutConfig(layout, lambda m: (TreadyInputs(),))},
         quit_button=8,
     )
     device.voltage = 31.5
@@ -486,7 +488,7 @@ def test_tready_mobile_io_is_an_input_device(tmp_path):
     layout = copy_layout(tmp_path, "drive.json", "TreadwardDriveController.json")
     device = mm.TreadyMobileIO(
         tablet.m,
-        {TreadyTeleopState: (layout, lambda m: (TreadyInputs(), "arm"))},
+        {TreadyTeleopState: LayoutConfig(layout, lambda m: (TreadyInputs(), "arm"))},
         quit_button=8,
     )
     assert isinstance(device, InputDevice)
@@ -578,7 +580,7 @@ def test_a_drive_only_demo_gets_the_hold_without_writing_any(monkeypatch, tmp_pa
     layout = copy_layout(tmp_path, "drive.json", "TreadwardDriveController.json")
     device = mm.TreadyMobileIO(
         tablet.m,
-        {TreadyTeleopState: (layout, lambda m: parsed.append(1) or ("parsed",))},
+        {TreadyTeleopState: LayoutConfig(layout, lambda m: parsed.append(1) or ("parsed",))},
         quit_button=8,
     )
     device.base_transition_handler(SimpleNamespace(), object.__new__(TreadyTeleopState))

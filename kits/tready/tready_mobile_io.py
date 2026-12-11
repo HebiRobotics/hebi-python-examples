@@ -53,7 +53,7 @@ class TreadyMobileIO(MobileIODevice[tuple]):
     handlers show its state with ``set_status(msg, color, line="Payload")``.
 
     :param demo_config: Maps a state class (shown when entering that state) or a ``MobileIOModes`` member (shown when a
-        layout config's ``switch`` returns it) to a ``LayoutConfig``, or to its ``(layout, parser)``.
+        layout config's ``switch`` returns it) to a ``LayoutConfig``.
     :param other_idle_inputs: One entry for each controller after the base: inputs that cause no motion or other change,
         sent while the parser mustn't run.
 
@@ -66,7 +66,7 @@ class TreadyMobileIO(MobileIODevice[tuple]):
     def __init__(
         self,
         mobile_io: MobileIO,
-        demo_config: Mapping[type[ControllerState] | MobileIOModes, LayoutConfig | tuple],
+        demo_config: Mapping[type[ControllerState] | MobileIOModes, LayoutConfig],
         *,
         quit_button: int,
         other_idle_inputs: tuple = (),

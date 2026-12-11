@@ -19,7 +19,7 @@ import hebi
 
 from kits.common.gains import load_gains
 from kits.common.input_device import run
-from kits.common.mobile_io import wait_for_mobile_io
+from kits.common.mobile_io import LayoutConfig, wait_for_mobile_io
 from kits.common.state_machine import wait_for_group
 
 from .demo_runner import LAYOUT_DIR, create_base_controller, load_config, log_dir, parse_args
@@ -175,11 +175,11 @@ if __name__ == "__main__":
     device = TreadyMobileIO(
         m,
         {
-            TreadyStartupState: (LAYOUT_DIR / "TreadwardSamplerStartupController.json", coupled(parse_startup)),
-            TreadyTeleopState: (LAYOUT_DIR / "TreadwardSamplerDriveController.json", coupled(parse_drive)),
-            TreadyDeployingState: (LAYOUT_DIR / "TreadwardSamplerDeployingController.json", coupled(parse_deploying)),
-            SamplerStowingState: (LAYOUT_DIR / "TreadwardSamplerDeployingController.json", coupled(parse_deploying)),
-            SamplerDeployedState: (LAYOUT_DIR / "TreadwardSamplerDeployedController.json", coupled(parse_deployed)),
+            TreadyStartupState: LayoutConfig(LAYOUT_DIR / "TreadwardSamplerStartupController.json", coupled(parse_startup)),
+            TreadyTeleopState: LayoutConfig(LAYOUT_DIR / "TreadwardSamplerDriveController.json", coupled(parse_drive)),
+            TreadyDeployingState: LayoutConfig(LAYOUT_DIR / "TreadwardSamplerDeployingController.json", coupled(parse_deploying)),
+            SamplerStowingState: LayoutConfig(LAYOUT_DIR / "TreadwardSamplerDeployingController.json", coupled(parse_deploying)),
+            SamplerDeployedState: LayoutConfig(LAYOUT_DIR / "TreadwardSamplerDeployedController.json", coupled(parse_deployed)),
         },
         quit_button=8,
         other_idle_inputs=(CoreSamplerInputs(),),

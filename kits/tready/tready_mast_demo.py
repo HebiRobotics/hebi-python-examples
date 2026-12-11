@@ -14,7 +14,7 @@ import typing
 import hebi
 
 from kits.common.input_device import run
-from kits.common.mobile_io import wait_for_mobile_io
+from kits.common.mobile_io import LayoutConfig, wait_for_mobile_io
 
 from ..camera.pan_tilt_mast import MastInputs, create_mast_controller
 from .demo_runner import LAYOUT_DIR, create_base_controller, demo_arg_parser, load_config, log_dir
@@ -63,8 +63,8 @@ if __name__ == "__main__":
     device = TreadyMobileIO(
         m,
         {
-            TreadyStartupState: (LAYOUT_DIR / "TreadwardStartupController.json", update_camera_startup_mode),
-            TreadyTeleopState: (LAYOUT_DIR / "TreadwardCameraDriveController.json", update_camera_drive_mode),
+            TreadyStartupState: LayoutConfig(LAYOUT_DIR / "TreadwardStartupController.json", update_camera_startup_mode),
+            TreadyTeleopState: LayoutConfig(LAYOUT_DIR / "TreadwardCameraDriveController.json", update_camera_drive_mode),
         },
         quit_button=8,
         other_idle_inputs=(MastInputs.idle(),),

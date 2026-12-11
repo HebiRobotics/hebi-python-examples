@@ -125,7 +125,7 @@ class MobileIODevice(InputDevice[I]):
     A demo whose layout follows its controllers' states passes a mapping
     instead, from a state class (shown when a controller enters that state)
     or any other key that a ``LayoutConfig.switch`` returns, to a
-    ``LayoutConfig`` or its ``(layout, parser)``.
+    ``LayoutConfig``.
 
     The quit button is read on every sample, on every layout, and ends
     ``run``. Each other sample goes to the active layout's parser, except
@@ -154,7 +154,7 @@ class MobileIODevice(InputDevice[I]):
     def __init__(
         self,
         m: MobileIO,
-        layouts: str | Path | Mapping[Hashable, LayoutConfig | tuple],
+        layouts: str | Path | Mapping[Hashable, LayoutConfig],
         parser: Callable[[MobileIO], I] | None = None,
         *,
         quit_button: int,
@@ -171,11 +171,13 @@ class MobileIODevice(InputDevice[I]):
         self.reset_ui_on_close = reset_ui_on_close
         self.quit_requested = False
         if isinstance(layouts, Mapping):
-            configs = layouts
+            self.layout_configs = dict(layouts)
         else:
             assert parser is not None, "a single layout needs its parser"
-            configs = {_ONLY_LAYOUT: LayoutConfig(layouts, parser)}
-        self.layout_configs = {key: val if isinstance(val, LayoutConfig) else LayoutConfig(*val) for key, val in configs.items()}
+            self.layout_configs = {_ONLY_LAYOUT: LayoutConfig(Path(layouts), parser)}
+        for key, layout_config in self.layout_configs.items():
+            if not isinstance(layout_config, LayoutConfig):
+                raise TypeError(f"The layout for {key!r} must be a LayoutConfig, not {type(layout_config).__name__}")
 
         # Shared between threads: guard with _lock
         self._lock = threading.Lock()

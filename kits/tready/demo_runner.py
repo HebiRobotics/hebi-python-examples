@@ -30,6 +30,7 @@ import hebi
 
 from kits.common.config import add_config_argument, config_arg_parser
 from kits.common.config import load_config as common_load_config
+from kits.common.mobile_io import LayoutConfig
 
 from .treaded_base import TreadyInitialState, TreadyStartupState, TreadyTeleopState
 from .treaded_base_core import TreadedBase, TreadedBaseController, TreadyEStopState, TreadyExitState
@@ -102,8 +103,8 @@ def drive_mobile_io(m: MobileIO, quit_button: int = 8) -> TreadyMobileIO:
     return TreadyMobileIO(
         m,
         {
-            TreadyStartupState: (LAYOUT_DIR / "TreadwardStartupController.json", update_startup_mode),
-            TreadyTeleopState: (LAYOUT_DIR / "TreadwardDriveController.json", update_drive_mode),
+            TreadyStartupState: LayoutConfig(LAYOUT_DIR / "TreadwardStartupController.json", update_startup_mode),
+            TreadyTeleopState: LayoutConfig(LAYOUT_DIR / "TreadwardDriveController.json", update_drive_mode),
         },
         quit_button=quit_button,
     )
