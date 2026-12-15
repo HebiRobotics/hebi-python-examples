@@ -84,7 +84,7 @@ def gamepad_demo_devices(fake_mobile_io):
     from kits.common.gamepad import GamepadDevice
     from kits.common.input_device import DeviceGroup
     from kits.tready.demo_runner import drive_mobile_io
-    from kits.tready.treaded_base import TreadyTeleopState
+    from kits.tready.treaded_base_core import TreadyTeleopState
     from kits.tready.treaded_base_arm_gamepad_control import parse_gamepad
 
     tablet = FakeTablet()

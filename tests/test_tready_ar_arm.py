@@ -13,7 +13,7 @@ def test_ar_gripper_toggles_per_press_and_a_new_layout_leaves_it(monkeypatch, tm
     from kits.common import mobile_io
     from kits.tready import treaded_base_arm_io_control as demo
     from kits.tready import tready_mobile_io as mm
-    from kits.tready.treaded_base import TreadyTeleopState
+    from kits.tready.treaded_base_core import TreadyTeleopState
 
     now = [1000.0]
     monkeypatch.setattr(mobile_io, "monotonic", lambda: now[0])

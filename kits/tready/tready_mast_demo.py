@@ -18,7 +18,7 @@ from kits.common.mobile_io import LayoutConfig, wait_for_mobile_io
 
 from ..camera.pan_tilt_mast import MastInputs, create_mast_controller
 from .demo_runner import LAYOUT_DIR, create_base_controller, demo_arg_parser, load_config, log_dir
-from .treaded_base import TreadyStartupState, TreadyTeleopState
+from .treaded_base_core import TreadyStartupState, TreadyTeleopState
 from .tready_mobile_io import TreadyMobileIO, drive_inputs, startup_inputs, with_payloads
 
 if typing.TYPE_CHECKING:

@@ -29,8 +29,7 @@ from kits.common.input_device import run
 from kits.common.mobile_io import LayoutConfig, wait_for_mobile_io
 
 from .demo_runner import LAYOUT_DIR, create_base_controller, demo_arg_parser, load_config, log_dir
-from .treaded_base import TreadyStartupState, TreadyTeleopState
-from .treaded_base_core import ChassisVelocity, TreadyInputs
+from .treaded_base_core import ChassisVelocity, TreadyInputs, TreadyStartupState, TreadyTeleopState
 from .tready_mobile_io import TreadyMobileIO, handle_torque_toggle, parse_flippers, torque_inputs
 
 if typing.TYPE_CHECKING:

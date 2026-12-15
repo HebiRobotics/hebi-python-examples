@@ -21,8 +21,7 @@ from kits.common.mobile_io import LayoutConfig, wait_for_mobile_io
 
 from .arm_jog import jog_inputs
 from .demo_runner import LAYOUT_DIR, create_base_controller, load_config, log_dir, parse_args
-from .treaded_base import TreadyStartupState, TreadyTeleopState
-from .treaded_base_core import TreadyInputs
+from .treaded_base_core import TreadyInputs, TreadyStartupState, TreadyTeleopState
 from .tready_mobile_io import MobileIOModes, TreadyMobileIO, drive_inputs, startup_inputs, with_payloads
 
 if typing.TYPE_CHECKING:

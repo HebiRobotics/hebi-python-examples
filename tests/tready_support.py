@@ -92,7 +92,7 @@ class ArmDemo:
     def __init__(self, monkeypatch, directory, use_gripper=False):
         from kits.common import mobile_io
         from kits.tready import tready_mobile_io as mm
-        from kits.tready.treaded_base import TreadyTeleopState
+        from kits.tready.treaded_base_core import TreadyTeleopState
         from kits.tready.treaded_base_arm_joystick_control import (
             ArmJoystickInputs,
             make_teleop_layout_configs,
@@ -123,7 +123,7 @@ class ArmDemo:
         assert self.showing == "drive.json"
 
     def enter(self, state):
-        from kits.tready import treaded_base
+        from kits.tready import treaded_base_core as treaded_base
 
         cls = disconnected_state() if state == "Disconnected" else getattr(treaded_base, state)
         self.device.base_transition_handler(SimpleNamespace(), object.__new__(cls))

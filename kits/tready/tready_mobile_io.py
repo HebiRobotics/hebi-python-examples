@@ -8,20 +8,18 @@ import numpy as np
 
 from kits.common.input_device import as_controller_list
 from kits.common.mobile_io import MobileIODevice
-from kits.tready.treaded_base import (
+from kits.tready.treaded_base_core import (
+    ChassisVelocity,
     TreadyAligningState,
     TreadyCompliantFlippersState,
     TreadyDeployingState,
+    TreadyEStopState,
     TreadyFlatteningState,
     TreadyHomingState,
+    TreadyInputs,
     TreadyRearingState,
     TreadyStartupState,
     TreadyTeleopState,
-)
-from kits.tready.treaded_base_core import (
-    ChassisVelocity,
-    TreadyEStopState,
-    TreadyInputs,
 )
 
 if TYPE_CHECKING:

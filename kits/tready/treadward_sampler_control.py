@@ -28,15 +28,17 @@ from kits.common.mobile_io import LayoutConfig, wait_for_mobile_io
 from kits.common.state_machine import wait_for_group
 
 from .demo_runner import CONFIG_DIR, LAYOUT_DIR, LOG_DIR, create_base_controller, load_config, log_dir
-from .treaded_base import (
+from .treaded_base_core import (
+    ChassisVelocity,
+    TreadedBaseController,
     TreadyDeployedState,
     TreadyDeployingState,
     TreadyInitialState,
+    TreadyInputs,
     TreadyStartupState,
     TreadyStowingState,
     TreadyTeleopState,
 )
-from .treaded_base_core import ChassisVelocity, TreadedBaseController, TreadyInputs
 from .treadward_sampler import (
     CoreSampler,
     CoreSamplerController,

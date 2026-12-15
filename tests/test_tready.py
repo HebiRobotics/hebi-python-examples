@@ -16,7 +16,7 @@ from kits.common.mobile_io import LayoutConfig
 @pytest.fixture
 def tready(imitation, fake_mobile_io, monkeypatch):
     """A TreadedBaseController wired to a TreadyMobileIO, not started. Yields (controller, device, fake mobile io)."""
-    from kits.tready import treaded_base as tb
+    from kits.tready import treaded_base_core as tb
     from kits.tready.treaded_base_core import (
         TreadedBase,
         TreadedBaseController,
@@ -94,7 +94,7 @@ def wait_for(ctrl, device, m, cls, timeout=5.0, feed=True):
 def test_startup_layout_is_sent(tready):
     """B1: the base thread started in the constructor, before handlers were registered, so the
     Initial -> Startup transition was missed and the startup layout never sent (demo stuck)."""
-    from kits.tready import treaded_base as tb
+    from kits.tready import treaded_base_core as tb
 
     ctrl, device, m = tready
     assert not ctrl.base.running, "constructor must not start the control thread"
@@ -105,7 +105,7 @@ def test_startup_layout_is_sent(tready):
 
 def test_mobile_io_only_used_from_main_thread(tready):
     """B3: handlers on the base thread called the Mobile IO directly (including a blocking send_layout)."""
-    from kits.tready import treaded_base as tb
+    from kits.tready import treaded_base_core as tb
 
     ctrl, device, m = tready
     ctrl.start()
@@ -118,7 +118,7 @@ def test_mobile_io_only_used_from_main_thread(tready):
 def test_reconnect_does_not_restart_homing(tready, monkeypatch):
     """B5: reconnecting re-ran the interrupted state's on_enter, restarting the homing move."""
     from kits.common.state_machine import DisconnectedState as TreadyDisconnectedState
-    from kits.tready import treaded_base as tb
+    from kits.tready import treaded_base_core as tb
 
     ctrl, device, m = tready
     homes = []
@@ -138,7 +138,7 @@ def test_reconnect_does_not_restart_homing(tready, monkeypatch):
 
 def test_estop_drops_targets(tready):
     """B6: E-stop held the flipper position from when it was pressed; modules drive back to it on release."""
-    from kits.tready import treaded_base as tb
+    from kits.tready import treaded_base_core as tb
     from kits.tready.treaded_base_core import TreadyEStopState
 
     ctrl, device, m = tready
@@ -152,7 +152,7 @@ def test_estop_drops_targets(tready):
 def test_disconnect_stops_the_base(tready):
     """A9: with no Mobile IO input the last wheel velocity kept being sent, so the base kept driving."""
     from kits.common.state_machine import DisconnectedState as TreadyDisconnectedState
-    from kits.tready import treaded_base as tb
+    from kits.tready import treaded_base_core as tb
 
     ctrl, device, m = tready
     ctrl.start()
@@ -171,7 +171,7 @@ def test_disconnect_stops_the_base(tready):
 
 def test_estop_released_resumes_teleop(tready):
     """Releasing the M-stop returns to the state the E-stop interrupted, without any Mobile IO reconnect."""
-    from kits.tready import treaded_base as tb
+    from kits.tready import treaded_base_core as tb
     from kits.tready.treaded_base_core import TreadyEStopState
 
     ctrl, device, m = tready
@@ -187,7 +187,7 @@ def test_estop_released_resumes_teleop(tready):
 def test_mstop_during_disconnect_recovers(tready):
     """A10: ESTOP and DISCONNECTED handed control back and forth forever, never returning to the interrupted state."""
     from kits.common.state_machine import DisconnectedState as TreadyDisconnectedState
-    from kits.tready import treaded_base as tb
+    from kits.tready import treaded_base_core as tb
     from kits.tready.treaded_base_core import TreadyEStopState
 
     ctrl, device, m = tready
@@ -205,7 +205,7 @@ def test_mstop_during_disconnect_recovers(tready):
 def test_compliant_mode_labels_are_sent(tready):
     """B7: compliant mode's update handler read torque_labels_changed before any input set it (fault), and
     two inputs between control ticks could hide a label change."""
-    from kits.tready import treaded_base as tb
+    from kits.tready import treaded_base_core as tb
 
     ctrl, device, m = tready
     ctrl.start()
@@ -219,7 +219,7 @@ def test_compliant_mode_labels_are_sent(tready):
 
 def test_stow_stops_driving(tready):
     """B10: Deployed applied the stow sample's joystick velocity, and Stowing never updates the chassis."""
-    from kits.tready import treaded_base as tb
+    from kits.tready import treaded_base_core as tb
     from kits.tready.treaded_base_core import ChassisVelocity, TreadyInputs
 
     ctrl, device, m = tready
@@ -442,7 +442,7 @@ def test_layouts_switch_when_the_button_is_released(demo, layout):
 def test_quit_is_the_demos_button(tmp_path):
     """Quit isn't always button 8: the device reads the one the demo gives it, also while a layout is unconfirmed."""
     from kits.tready import tready_mobile_io as mm
-    from kits.tready.treaded_base import TreadyTeleopState
+    from kits.tready.treaded_base_core import TreadyTeleopState
 
     tablet = FakeTablet()
     layout = copy_layout(tmp_path, "drive.json", "TreadwardDriveController.json")
@@ -460,7 +460,7 @@ def test_quit_is_the_demos_button(tmp_path):
 def test_no_controller_gets_inputs_until_the_first_layout_is_confirmed(tmp_path):
     """Before the first layout is confirmed, nothing is sent, payloads included; a later unconfirmed layout sends idle inputs."""
     from kits.tready import tready_mobile_io as mm
-    from kits.tready.treaded_base import TreadyTeleopState
+    from kits.tready.treaded_base_core import TreadyTeleopState
     from kits.tready.treaded_base_core import TreadyInputs
 
     tablet = FakeTablet()
@@ -490,7 +490,7 @@ def test_tready_mobile_io_status_is_the_battery_then_the_base_and_payload_lines(
     tmp_path,
 ):
     from kits.tready import tready_mobile_io as mm
-    from kits.tready.treaded_base import TreadyTeleopState
+    from kits.tready.treaded_base_core import TreadyTeleopState
     from kits.tready.treaded_base_core import TreadyInputs
 
     tablet = FakeTablet()
@@ -515,7 +515,7 @@ def test_tready_mobile_io_is_an_input_device(tmp_path):
     """run() attaches the device to the base and the payloads, and stops on the quit button."""
     from kits.common.input_device import InputDevice
     from kits.tready import tready_mobile_io as mm
-    from kits.tready.treaded_base import TreadyTeleopState
+    from kits.tready.treaded_base_core import TreadyTeleopState
     from kits.tready.treaded_base_core import TreadyInputs
 
     tablet = FakeTablet()
@@ -572,7 +572,7 @@ def held_base_input(demo):
 
 
 def test_base_held_input_commands_no_motion(demo):
-    from kits.tready.treaded_base import TreadyTeleopState
+    from kits.tready.treaded_base_core import TreadyTeleopState
 
     controller, calls = fake_base_controller()
     teleop = TreadyTeleopState(controller)
@@ -584,7 +584,7 @@ def test_base_held_input_commands_no_motion(demo):
 def test_a_hold_in_torque_mode_ends_with_the_layout_sent_again(demo):
     """While a layout is unconfirmed the parser misses Torque being turned off, leaving the sliders free: the held
     input leaves torque mode, which re-enters Teleop and so sends the layout again."""
-    from kits.tready.treaded_base import TreadyCompliantFlippersState, TreadyTeleopState
+    from kits.tready.treaded_base_core import TreadyCompliantFlippersState, TreadyTeleopState
 
     controller, _calls = fake_base_controller()
     held = held_base_input(demo)
@@ -608,7 +608,7 @@ def test_every_layout_has_quit(path):
 
 def test_a_drive_only_demo_gets_the_hold_without_writing_any(monkeypatch, tmp_path):
     from kits.tready import tready_mobile_io as mm
-    from kits.tready.treaded_base import TreadyTeleopState
+    from kits.tready.treaded_base_core import TreadyTeleopState
 
     tablet, parsed = FakeTablet(), []
     layout = copy_layout(tmp_path, "drive.json", "TreadwardDriveController.json")
