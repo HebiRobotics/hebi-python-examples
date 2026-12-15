@@ -2,15 +2,17 @@
 the Mobile IO helpers in kits/common/mobile_io.py, load_gains in kits/common/gains.py and the device
 main loop in kits/common/input_device.py."""
 
+import argparse
 import math
 import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation as R
 
-from kits.common.config import user_data
+from kits.common.config import add_log_argument, log_dir, user_data
 from kits.common.input_device import DeviceGroup, InputDevice, run
 from kits.common.utils import (
     clear_led,
@@ -42,6 +44,14 @@ def test_rotation_from_wxyz_is_nan_for_invalid_quaternions():
 def test_timestamped_log_name_has_no_colons():
     name = timestamped_log_name("arm")
     assert re.fullmatch(r"arm_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}", name)
+
+
+def test_no_log_option_turns_off_the_log_directory():
+    parser = argparse.ArgumentParser()
+    add_log_argument(parser, "some/logs")
+    assert log_dir(parser.parse_args([]), "some/logs") == Path("some/logs")
+    assert log_dir(parser.parse_args(["--no-log"]), "some/logs") is None
+    assert "some/logs" in parser.format_help()
 
 
 def test_user_data_takes_the_first_key_present():

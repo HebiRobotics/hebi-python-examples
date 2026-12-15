@@ -19,7 +19,7 @@ from kits.arms.pose_teleop import (
     PoseTeleopState,
     device_frame_mapping,
 )
-from kits.common.config import add_config_argument, config_arg_parser, load_config
+from kits.common.config import add_config_argument, add_log_argument, config_arg_parser, load_config, log_dir
 from kits.common.input_device import run
 from kits.common.mobile_io import MobileIODevice, wait_for_mobile_io
 
@@ -109,6 +109,7 @@ def rosie_mobile_io(m: MobileIO, arm_control: PoseTeleopController | None) -> Mo
 if __name__ == "__main__":
     parser = config_arg_parser("Rosie: omni base + AR-controlled arm", CONFIG_DIR)
     add_config_argument(parser, "config", "Rosie config, e.g. rosie-t.cfg.yaml")
+    add_log_argument(parser, LOG_DIR)
     args = parser.parse_args()
     cfg = load_config(args.config, CONFIG_DIR)
     lookup = hebi.Lookup()
@@ -120,5 +121,5 @@ if __name__ == "__main__":
     )
     device = rosie_mobile_io(m, controllers[1] if len(controllers) > 1 else None)
 
-    run(controllers, device, log_dir=LOG_DIR)
+    run(controllers, device, log_dir=log_dir(args, LOG_DIR))
     sys.exit(0)

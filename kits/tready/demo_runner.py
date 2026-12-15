@@ -29,8 +29,9 @@ from typing import TYPE_CHECKING
 
 import hebi
 
-from kits.common.config import add_config_argument, config_arg_parser
+from kits.common.config import add_config_argument, add_log_argument, config_arg_parser
 from kits.common.config import load_config as common_load_config
+from kits.common.config import log_dir as common_log_dir
 from kits.common.mobile_io import LayoutConfig
 
 from .treaded_base import TreadyInitialState, TreadyStartupState, TreadyTeleopState
@@ -62,7 +63,7 @@ def demo_arg_parser(description: str, **systems: str) -> argparse.ArgumentParser
     add_config_argument(parser, "base_config", "Treaded base config, e.g. tready.cfg.yaml or treadward.cfg.yaml")
     for name, help in systems.items():
         add_config_argument(parser, name, help)
-    parser.add_argument("--no-log", action="store_true", help="Don't write HEBI logs to kits/tready/logs")
+    add_log_argument(parser, LOG_DIR)
     return parser
 
 
@@ -78,7 +79,7 @@ def load_config(name: str | Path) -> hebi.config.HebiConfig:
 
 def log_dir(args: argparse.Namespace) -> Path | None:
     """Where ``run`` writes the controllers' HEBI logs: ``LOG_DIR``, or nowhere with ``--no-log``."""
-    return None if args.no_log else LOG_DIR
+    return common_log_dir(args, LOG_DIR)
 
 
 def create_base_controller(cfg: hebi.config.HebiConfig, lookup: Lookup) -> TreadedBaseController:

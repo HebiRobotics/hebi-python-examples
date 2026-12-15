@@ -21,12 +21,13 @@ import typing
 
 import hebi
 
+from kits.common.config import add_log_argument
 from kits.common.gains import load_gains
 from kits.common.input_device import run
 from kits.common.mobile_io import LayoutConfig, wait_for_mobile_io
 from kits.common.state_machine import wait_for_group
 
-from .demo_runner import CONFIG_DIR, LAYOUT_DIR, create_base_controller, load_config, log_dir
+from .demo_runner import CONFIG_DIR, LAYOUT_DIR, LOG_DIR, create_base_controller, load_config, log_dir
 from .treaded_base import (
     TreadyDeployedState,
     TreadyDeployingState,
@@ -146,7 +147,7 @@ class SamplerStatus:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Treadward base with a core sampler payload")
-    parser.add_argument("--no-log", action="store_true", help="Don't write HEBI logs to kits/tready/logs")
+    add_log_argument(parser, LOG_DIR)
     args = parser.parse_args()
     cfg = load_config(BASE_CONFIG)
     payload_cfg = load_config(PAYLOAD_CONFIG)

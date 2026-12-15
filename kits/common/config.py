@@ -40,6 +40,19 @@ def add_config_argument(parser: argparse.ArgumentParser, name: str, help: str, *
         parser.add_argument(name, metavar=name.upper(), nargs=nargs, help=help)
 
 
+def add_log_argument(parser: argparse.ArgumentParser, directory: str | Path) -> None:
+    """Add ``--no-log``: demos write HEBI logs to ``directory`` unless it's given. Read it with ``log_dir``."""
+    repo = Path(__file__).absolute().parents[2]
+    shown = Path(directory).absolute()
+    shown = shown.relative_to(repo) if shown.is_relative_to(repo) else directory
+    parser.add_argument("--no-log", action="store_true", help=f"Don't write HEBI logs to {shown}")
+
+
+def log_dir(args: argparse.Namespace, directory: str | Path) -> Path | None:
+    """The directory to pass ``run(log_dir=...)``: ``directory``, or ``None`` (no logs) with ``--no-log``."""
+    return None if args.no_log else Path(directory)
+
+
 def find_config(name: str | Path, *config_dirs: str | Path) -> Path:
     """Path of a config given by path, or by file name from the first of ``config_dirs`` that has it."""
     path = Path(name)

@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any
 import hebi
 import yaml
 
-from kits.common.config import add_config_argument, config_arg_parser, find_config, load_config
+from kits.common.config import add_config_argument, add_log_argument, config_arg_parser, find_config, load_config, log_dir
 from kits.common.input_device import InputDevice, run
 from kits.haptic.haptic_input import HandleAxis
 from kits.haptic.haptic_teleop import CONFIG_DIR as HAPTIC_CONFIG_DIR
@@ -129,6 +129,7 @@ def main(argv: Sequence[str] | None = None):
     add_config_argument(parser, "config", "Rosie config, e.g. rosie-t.cfg.yaml")
     add_config_argument(parser, "haptic", "Haptic config, e.g. haptic.cfg.yaml")
     parser.add_argument("--workspace", help="Arm workspace limits and obstacles, e.g. workspace_example.yaml")
+    add_log_argument(parser, LOG_DIR)
     args = parser.parse_args(argv)
 
     cfg = load_config(args.config, CONFIG_DIR)
@@ -154,7 +155,7 @@ def main(argv: Sequence[str] | None = None):
         ),
     )
 
-    run(controllers, RosieHapticDevice(pose_device, axes), log_dir=LOG_DIR)
+    run(controllers, RosieHapticDevice(pose_device, axes), log_dir=log_dir(args, LOG_DIR))
 
 
 if __name__ == "__main__":
