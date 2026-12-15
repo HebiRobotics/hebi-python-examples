@@ -491,9 +491,6 @@ class TreadyInitialState(ControllerState):
 
 @dataclass(eq=False)
 class TreadyStartupState(ControllerState):
-    # Set by receive_inputs; update() returns it (inputs never transition directly).
-    requested: ControllerState | None = field(default=None, init=False)
-
     def resume_state(self):
         return TreadyStartupState(self.controller)
 
@@ -515,8 +512,7 @@ class TreadyStartupState(ControllerState):
         if not self.allow_payload_startup:
             self.controller.base.unlock_flippers(self.unlocked_flippers)
 
-        requested, self.requested = self.requested, None
-        return requested
+        return self.take_request()
 
     def receive_inputs(self, t_now: float, tready_input: TreadyInputs, **kwargs):
         # Transition to teleop when startup complete
@@ -524,7 +520,7 @@ class TreadyStartupState(ControllerState):
             self.allow_payload_startup = True
 
         if self.allow_payload_startup and tready_input.allow_startup:
-            self.requested = TreadyTeleopState(self.controller)
+            self.request(TreadyTeleopState(self.controller))
 
 
 @dataclass(eq=False)
@@ -584,9 +580,6 @@ class TreadyDeployingState(ControllerState):
 class TreadyDeployedState(ControllerState):
     """Payload deployed. Driving is allowed only while the payload says it's safe (``drive_safe``)."""
 
-    # Set by receive_inputs; update() returns it (inputs never transition directly).
-    requested: ControllerState | None = field(default=None, init=False)
-
     def resume_state(self):
         return TreadyDeployedState(self.controller)
 
@@ -594,25 +587,18 @@ class TreadyDeployedState(ControllerState):
         self.controller.base.clear_color()
 
     def receive_inputs(self, t_now: float, tready_input: TreadyInputs, **kwargs):
-        if self.requested is not None:
+        if self.has_request:
             return
         if tready_input.stow:
-            self.requested = TreadyStowingState(self.controller)
+            self.request(TreadyStowingState(self.controller))
             return
 
         self.controller.drive(tready_input)
-
-    def update(self, **kwargs):
-        requested, self.requested = self.requested, None
-        return requested
 
 
 @dataclass(eq=False)
 class TreadyStowingState(ControllerState):
     """Hold still until the payload reports it is stowed (``stow_safe``)."""
-
-    # Set by receive_inputs; update() returns it (inputs never transition directly).
-    requested: ControllerState | None = field(default=None, init=False)
 
     def resume_state(self):
         return TreadyStowingState(self.controller)
@@ -623,11 +609,7 @@ class TreadyStowingState(ControllerState):
 
     def receive_inputs(self, t_now: float, tready_input: TreadyInputs, **kwargs):
         if tready_input.stow_safe:
-            self.requested = TreadyTeleopState(self.controller)
-
-    def update(self, **kwargs):
-        requested, self.requested = self.requested, None
-        return requested
+            self.request(TreadyTeleopState(self.controller))
 
 
 @dataclass(eq=False)
@@ -644,20 +626,17 @@ class TreadyAligningState(_ResumeToTeleop, ControllerState):
 
 @dataclass(eq=False)
 class TreadyTeleopState(_ResumeToTeleop, ControllerState):
-    # Set by receive_inputs; update() returns it (inputs never transition directly).
-    requested: ControllerState | None = field(default=None, init=False)
-
     def on_enter(self, from_state: ControllerState, **kwargs):
         self.controller.base.clear_color()
 
     def receive_inputs(self, t_now: float, tready_input: TreadyInputs, **kwargs):
-        if self.requested is not None:
+        if self.has_request:
             return
 
         # IDK why but sometimes this happens
         if not tready_input.allow_startup:
             print("How did this happen")
-            self.requested = TreadyStartupState(self.controller)
+            self.request(TreadyStartupState(self.controller))
             return
 
         # Flipper Control
@@ -665,35 +644,28 @@ class TreadyTeleopState(_ResumeToTeleop, ControllerState):
         self.controller.base.set_flipper_trajectory(self.controller.base.flipper_ramp_time, v=flipper_vels)
 
         if tready_input.torque_mode:
-            self.requested = TreadyCompliantFlippersState(self.controller)
+            self.request(TreadyCompliantFlippersState(self.controller))
         # Check for home button
         elif tready_input.home:
-            self.requested = TreadyHomingState(self.controller)
+            self.request(TreadyHomingState(self.controller))
         # Check for flipper alignment
         elif tready_input.align_flippers:
-            self.requested = TreadyAligningState(self.controller)
+            self.request(TreadyAligningState(self.controller))
         # Check for flipper flatten
         elif tready_input.flatten_flippers:
-            self.requested = TreadyFlatteningState(self.controller)
+            self.request(TreadyFlatteningState(self.controller))
         # Check for rear up
         elif tready_input.rear_up:
-            self.requested = TreadyRearingState(self.controller)
+            self.request(TreadyRearingState(self.controller))
         # Check for deployment
         elif tready_input.deploy:
-            self.requested = TreadyDeployingState(self.controller)
+            self.request(TreadyDeployingState(self.controller))
         else:
             self.controller.drive(tready_input)
-
-    def update(self, **kwargs):
-        requested, self.requested = self.requested, None
-        return requested
 
 
 @dataclass(eq=False)
 class TreadyCompliantFlippersState(_ResumeToTeleop, ControllerState):
-    # Set by receive_inputs; update() returns it (inputs never transition directly).
-    requested: ControllerState | None = field(default=None, init=False)
-
     def on_enter(self, from_state: ControllerState, **kwargs):
         self.torque_start_time = time.time()
         self.torque_labels = [
@@ -704,10 +676,10 @@ class TreadyCompliantFlippersState(_ResumeToTeleop, ControllerState):
         ]
 
     def receive_inputs(self, t_now: float, tready_input: TreadyInputs, **kwargs):
-        if self.requested is not None:
+        if self.has_request:
             return
         if not tready_input.torque_mode:
-            self.requested = TreadyTeleopState(self.controller)
+            self.request(TreadyTeleopState(self.controller))
             return
 
         torque_slider = (tready_input.flippers[0] + 1) / 2
@@ -751,7 +723,3 @@ class TreadyCompliantFlippersState(_ResumeToTeleop, ControllerState):
         ]
 
         self.controller.drive(tready_input)
-
-    def update(self, **kwargs):
-        requested, self.requested = self.requested, None
-        return requested

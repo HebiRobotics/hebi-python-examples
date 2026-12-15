@@ -577,7 +577,7 @@ def test_base_held_input_commands_no_motion(demo):
     controller, calls = fake_base_controller()
     teleop = TreadyTeleopState(controller)
     teleop.receive_inputs(0.0, held_base_input(demo))
-    assert teleop.update() is None, "no state change"
+    assert teleop.update(0.0) is None, "no state change"
     assert not np.any(calls["flippers"][-1]) and not np.any(calls["chassis"][-1])
 
 
@@ -592,7 +592,7 @@ def test_a_hold_in_torque_mode_ends_with_the_layout_sent_again(demo):
     demo.poll(dt=1.0)
     compliant = TreadyCompliantFlippersState(controller)
     compliant.receive_inputs(0.0, held)
-    assert isinstance(compliant.update(), TreadyTeleopState)
+    assert isinstance(compliant.update(0.0), TreadyTeleopState)
     demo.tablet.sent.clear()
     demo.device.base_transition_handler(SimpleNamespace(), TreadyTeleopState(controller))
     demo.poll()

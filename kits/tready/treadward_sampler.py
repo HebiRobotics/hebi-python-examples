@@ -302,40 +302,30 @@ class SamplerStartupState(_ResumeSame, ControllerState["CoreSamplerController"])
 
     held: bool = field(default=False, init=False)
     allow_base_startup: bool = field(default=False, init=False)
-    # Set by receive_inputs; update() returns it (inputs never transition directly).
-    requested: ControllerState | None = field(default=None, init=False)
 
     def update(self, t_now, **kwargs):
         if not self.held:
             # First tick with feedback: hold where we are. Never move on startup.
             self.controller.sampler.hold()
             self.held = True
-        requested, self.requested = self.requested, None
-        return requested
+        return self.take_request()
 
     def receive_inputs(self, t_now, inputs: CoreSamplerInputs, **kwargs):
         sampler = self.controller.sampler
         if (sampler.chain_stowed and sampler.mast_stowed) or inputs.override_startup:
             self.allow_base_startup = True
         if self.allow_base_startup and inputs.allow_startup:
-            self.requested = SamplerStowedState(self.controller)
+            self.request(SamplerStowedState(self.controller))
 
 
 @dataclass(eq=False)
 class SamplerStowedState(_ResumeSame, ControllerState["CoreSamplerController"]):
-    # Set by receive_inputs; update() returns it (inputs never transition directly).
-    requested: ControllerState | None = field(default=None, init=False)
-
     def on_enter(self, from_state, **kwargs):
         self.controller.sampler.clear_color()
 
     def receive_inputs(self, t_now, inputs: CoreSamplerInputs, **kwargs):
         if inputs.deploy:
-            self.requested = SamplerDeployingState(self.controller)
-
-    def update(self, t_now, **kwargs):
-        requested, self.requested = self.requested, None
-        return requested
+            self.request(SamplerDeployingState(self.controller))
 
 
 @dataclass(eq=False)
@@ -362,18 +352,15 @@ class SamplerDeployingState(_ResumeSame, ControllerState["CoreSamplerController"
 
 @dataclass(eq=False)
 class SamplerDeployedState(_ResumeSame, ControllerState["CoreSamplerController"]):
-    # Set by receive_inputs; update() returns it (inputs never transition directly).
-    requested: ControllerState | None = field(default=None, init=False)
-
     def on_enter(self, from_state, **kwargs):
         self.controller.sampler.clear_color()
 
     def receive_inputs(self, t_now, inputs: CoreSamplerInputs, **kwargs):
         sampler = self.controller.sampler
-        if self.requested is not None:
+        if self.has_request:
             return
         if inputs.stow:
-            self.requested = SamplerStowingState(self.controller)
+            self.request(SamplerStowingState(self.controller))
             return
 
         if inputs.wiggle_toggle:
@@ -382,10 +369,6 @@ class SamplerDeployedState(_ResumeSame, ControllerState["CoreSamplerController"]
 
         target_chain_vel = -inputs.chain * sampler.MAX_CHAIN_ROT
         sampler.set_chain_vel_trajectory(t_now, sampler.CHAIN_RAMP_TIME, [target_chain_vel] * 2)
-
-    def update(self, t_now, **kwargs):
-        requested, self.requested = self.requested, None
-        return requested
 
 
 @dataclass(eq=False)
