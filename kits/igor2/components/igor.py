@@ -450,7 +450,6 @@ class Igor(object):
                                                      self._height_com, self._feedback_lean_angle_velocity,
                                                      self._mass, self._feedback_lean_angle)
 
-            #bc = False
             if bc:  # bc
                 leanP = self._config.lean_p
                 leanI = self._config.lean_i
@@ -459,7 +458,6 @@ class Igor(object):
                 l_wheel = self._group_command[0]
                 r_wheel = self._group_command[1]
 
-                #print(f'LeanAngle: {self._feedback_lean_angle}  |  LeanVel: {self._feedback_lean_angle_velocity}')
 
                 p_effort = (leanP * self._chassis.lean_angle_error) +\
                            (leanI * self._chassis.lean_angle_error_cumulative) +\
@@ -520,8 +518,6 @@ class Igor(object):
         duration = self._stop_time - self._start_time
         tics = float(self._num_spins)
         avg_frequency = tics / duration
-        #print('Ran for: {0} seconds.'.format(duration))
-        #print('Average processing frequency: {0} Hz'.format(avg_frequency))
 
         # Set the LED color strategy back to the default
         self._group_command.clear()

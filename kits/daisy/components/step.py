@@ -170,7 +170,6 @@ class Step:
         np.copyto(vels, v)
 
         # Note: `accels` is not used in C++ code, so we don't use it here for now.
-        #np.copyto(accels, a)
 
     @property
     def start_time(self):

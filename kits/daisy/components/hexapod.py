@@ -158,8 +158,6 @@ class Hexapod:
 
         # Note: It is very unclear what the C++ code is doing in the `first_run` block here.
         # It appears that the intention is that `startup_trajectory` uses the initial state of the trajectory from the leg's `step` variable
-        #start_time = time()
-        #get_relative_time = lambda: time() - start_time
 
         num_joints = Leg.joint_count
         times = [0.0, startup_seconds * 0.25, startup_seconds * 0.5, startup_seconds * 0.75, startup_seconds]

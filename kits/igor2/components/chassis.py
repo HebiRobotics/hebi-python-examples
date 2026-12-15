@@ -135,7 +135,6 @@ class Chassis(BaseBody):
     # BE CAREFUL! adjusting the I term too quickly can cause the balance controller to command a very fast rotation to the wheels,
     # possibly causing Igor to fall forwards/backwards without anybody to support the kit.
     velI = self._velocity_i * (self._i_term_adjust + 1.0)
-    #velI = self._velocity_i
     velD = self._velocity_d
 
     inv_dt = 1.0/dt

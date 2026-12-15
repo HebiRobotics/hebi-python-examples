@@ -103,37 +103,3 @@ def create_gripper_from_config(config, lookup, arm):
         arm.set_end_effector(gripper)
 
     return gripper
-
-
-# Storage for code that might be useful later
-
-# if 'mobile_io' in config.user_data:
-#         if type(config.user_data['mobile_io']) is dict:
-#             if set(config.user_data['mobile_io'].keys()) == set({"family", "name", "layout"}):
-#                 if all(isinstance(config.user_data['mobile_io'].get(key), str) for key in set({"family", "name", "layout"})):
-#                     mobile_io_dict['family'] = config.user_data['mobile_io'].get('family')
-#                     mobile_io_dict['name'] = config.user_data['mobile_io'].get('name')
-#                     mobile_io_dict['layout'] = os.path.join(cfg_dir, config.user_data['mobile_io'].get('layout'))
-#                 else:
-#                     raise TypeError('HEBI config "mobile_io" field must be a dictionary of strings, not parseable as strings')
-#             else:
-#                 raise ValueError(f'HEBI config "mobile_io" field must contain exactly the keys: "family", "name", and "layout"')
-#         else:
-#             raise TypeError('HEBI config "mobile_io" field must be a dictionary of strings, not parseable as dictionary')
-
-# if 'gripper' in config.user_data:
-#         if type(config.user_data['gripper']) is dict:
-#             if set(config.user_data['gripper'].keys()) == set({"family", "name", "gains", "close_effort", "open_effort"}):
-#                 if all(isinstance(config.user_data['gripper'].get(key), str) for key in set({"family", "name", "gains"})) and \
-#                 all(isinstance(config.user_data['gripper'].get(key), float) for key in set({"close_effort", "open_effort"})):
-#                     gripper_dict['family'] = config.user_data['gripper'].get('family')
-#                     gripper_dict['name'] = config.user_data['gripper'].get('name')
-#                     gripper_dict['gains'] = os.path.join(cfg_dir, config.user_data['gripper'].get('gains'))
-#                     gripper_dict['close_effort'] = config.user_data['gripper'].get('close_effort')
-#                     gripper_dict['open_effort'] = config.user_data['gripper'].get('open_effort')
-#                 else:
-#                     raise TypeError('HEBI config "gripper" field must be a dictionary of strings for "family", "name" and "gains", and floats for "close_effort" and "open_effort", not parseable as some')
-#             else:
-#                 raise ValueError(f'HEBI config "gripper" field must contain exactly the keys: "family", "gains", "close_effort", and "open_effort".')
-#         else:
-#             raise TypeError('HEBI config "gripper" field must be a dictionary of strings and floats, not parseable as dictionary')
