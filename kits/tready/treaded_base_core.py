@@ -93,13 +93,12 @@ class TreadedBaseConfig:
         return np.clip(flipper_vel, -self.flipper_max_vel, self.flipper_max_vel)
 
 
+@dataclass
 class ChassisVelocity:
-    def __init__(self, x: float = 0, rz: float = 0):
-        self.x = x
-        self.rz = rz
+    """A treaded chassis velocity: forward speed (x) and turn rate (rz)."""
 
-    def __repr__(self) -> str:
-        return f"ChassisVelocity(x={self.x}, rz={self.rz})"
+    x: float = 0
+    rz: float = 0
 
 
 @dataclass

@@ -2,6 +2,7 @@
 
 import argparse
 import os
+from dataclasses import dataclass
 from time import sleep, time
 
 import hebi
@@ -10,14 +11,13 @@ from hebi.arm import GroupManager
 from hebi.util import create_mobile_io
 
 
+@dataclass
 class ChassisVelocity:
-    def __init__(self, x: float = 0, y: float = 0, rz: float = 0):
-        self.x = x
-        self.y = y
-        self.rz = rz
+    """A chassis velocity: forward (x), sideways (y) and turn rate (rz)."""
 
-    def __repr__(self) -> str:
-        return f"ChassisVelocity(x={self.x}, y={self.y}, rz={self.rz})"
+    x: float = 0
+    y: float = 0
+    rz: float = 0
 
 
 def load_gains(group, gains_file):
