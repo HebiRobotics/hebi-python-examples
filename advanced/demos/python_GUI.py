@@ -109,7 +109,7 @@ class Robot:
         transforms = self.model.get_forward_kinematics('output', angles)
         # adds an identity matrix to the list of transforms for consistent indexing (otherwise the first transform would
         # refer to the position of the second component
-        transforms.insert(0, numpy.matrix([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]))
+        transforms.insert(0, numpy.eye(4))
         # multiplies base rotation and the kinematic transforms (unless there are nan values in the quaternion)
         if not numpy.isnan(numpy.array(feedback.orientation[0], dtype=numpy.float64)).any():
             transforms = [numpy.dot(base_rotation, transforms[i]) for i in range(len(self.components))]
@@ -129,12 +129,12 @@ class Robot:
                 # append one to end of vertex to make matrix multiplication possible (transformation matrices are 4x4
                 v = [bm.vertices[j][0], bm.vertices[j][1], bm.vertices[j][2], 1]
                 vT = numpy.dot(transforms[i], v)  # apply transform to vertex
-                m.vertices.append(vT.A1[0:3])  # add transformed vertex to mesh
+                m.vertices.append(vT[0:3])  # add transformed vertex to mesh
             for j in range(len(bm.face_vectors)):  # similar but for face vectors
                 normal = bm.face_vectors[j]
                 TRot = transforms[i][numpy.ix_([0, 1, 2], [0, 1, 2])]
                 nT = numpy.dot(TRot, normal)
-                m.face_vectors.append(nT.A1)
+                m.face_vectors.append(nT)
             self.mesh.append(m)
 
 

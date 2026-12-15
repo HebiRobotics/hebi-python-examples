@@ -21,7 +21,7 @@ def get_grav_comp_efforts(robot_model, positions, gravityVec):
     for i in range(num_frames):
         # Add the torques for each joint to support the mass at this frame
         wrench_vec[0:3] = normed_gravity * robot_model.masses[i]
-        comp_torque += jacobians[i].transpose() * numpy.reshape(wrench_vec, (6, 1))
+        comp_torque += jacobians[i].transpose() @ numpy.reshape(wrench_vec, (6, 1))
 
     return numpy.squeeze(comp_torque)
 
@@ -51,7 +51,7 @@ def setup():
     model.add_actuator('X5-4')
 
     payload_mass = 0.6
-    model.add_rigid_body([0, 0, 0], [1, 1, 1, 0, 0, 0], payload_mass, numpy.matrix([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]), True)
+    model.add_rigid_body([0, 0, 0], [1, 1, 1, 0, 0, 0], payload_mass, numpy.eye(4), True)
     return [group, model]
 
 
@@ -76,8 +76,8 @@ def play_trajectory(group, model, trajectory, fraction=1.0):
     t = 0.0
     period = 0.01
     cmd = hebi.GroupCommand(6)
-    spring_offset = numpy.zeros((1, 6))
-    spring_offset[0, 1] = -9
+    spring_offset = numpy.zeros(6)
+    spring_offset[1] = -9
 
     duration = trajectory.duration
     while (t < duration * fraction):
@@ -85,7 +85,7 @@ def play_trajectory(group, model, trajectory, fraction=1.0):
         pos_cmd, vel_cmd, acc_cmd = trajectory.get_state(t)
         cmd.position = pos_cmd
         cmd.velocity = vel_cmd
-        cmd.effort = numpy.matrix(get_grav_comp_efforts(model, fbk.position, [0.0, 0.0, 1.0]) + spring_offset).A1
+        cmd.effort = get_grav_comp_efforts(model, fbk.position, [0.0, 0.0, 1.0]) + spring_offset
         group.send_command(cmd)
         t = t + period  # TODO: do this better!
 
@@ -104,7 +104,7 @@ def run():
     vel = numpy.zeros((6, 4))
     acc = numpy.zeros((6, 4))
     time = numpy.linspace(0.0, 7.5, 4)
-    wp = numpy.matrix([pos, waypoint1, waypoint1, waypoint2])
+    wp = numpy.array([pos, waypoint1, waypoint1, waypoint2])
     trajectory = hebi.trajectory.create_trajectory(time, wp.T, vel, acc)
 
     play_trajectory(group, model, trajectory, 2.0 / 3.0)  # The 2/3 means no stop to final waypoint
@@ -123,7 +123,7 @@ def run():
     while i < numMoves:
         # Update waypoints and regenerate trajectory
         next_waypoint = generate_waypoints(model, waypoint2)
-        wp = numpy.matrix([waypoint1, waypoint2, next_waypoint])
+        wp = numpy.array([waypoint1, waypoint2, next_waypoint])
         waypoint1 = waypoint2
         waypoint2 = next_waypoint
 
@@ -140,7 +140,7 @@ def run():
         i = i + 1
 
     # complete to starting point
-    wp = numpy.matrix([waypoint1, waypoint2, start_pt])
+    wp = numpy.array([waypoint1, waypoint2, start_pt])
     trajectory = hebi.trajectory.create_trajectory(time, wp.T, vel, acc)
     play_trajectory(group, model, trajectory, 1.0)
 
@@ -149,10 +149,10 @@ def run():
     fbk = get_fbk(group)
     while t < 20:
         cmd = hebi.GroupCommand(6)
-        spring_offset = numpy.zeros((1, 6))
-        spring_offset[0, 1] = -9
+        spring_offset = numpy.zeros(6)
+        spring_offset[1] = -9
         cmd.position = start_pt
-        cmd.effort = numpy.matrix(get_grav_comp_efforts(model, fbk.position, [0.0, 0.0, 1.0]) + spring_offset).A1
+        cmd.effort = get_grav_comp_efforts(model, fbk.position, [0.0, 0.0, 1.0]) + spring_offset
         group.send_command(cmd)
         sleep(period)
         t = t + period
