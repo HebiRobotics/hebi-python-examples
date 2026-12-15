@@ -343,8 +343,10 @@ def test_status_text_is_sent_inside_the_layout(demo):
     assert len(demo.tablet.sent) == 4, "LED, clear text, add text"
 
 
-def test_layout_axes_are_its_widgets_axis_channels():
-    from kits.common.mobile_io import layout_axes
+def test_layout_axes_are_its_widgets_axis_channels(tmp_path):
+    import json
+
+    from kits.common.mobile_io import LayoutConfig
 
     widgets = [
         {"type": "button", "channels": ["b2"], "parameters": {}},
@@ -352,7 +354,9 @@ def test_layout_axes_are_its_widgets_axis_channels():
         {"type": "slider", "channels": ["a3"], "parameters": {"snap": 0}},
         {"type": "text display", "channels": ["text1"], "parameters": {}},
     ]
-    assert layout_axes(widgets) == [1, 2, 3]
+    path = tmp_path / "layout.json"
+    path.write_text(json.dumps(widgets))
+    assert LayoutConfig(path, lambda m: None).axes == [1, 2, 3]
 
 
 def test_unconfirmed_layout_holds_and_is_retried(demo):

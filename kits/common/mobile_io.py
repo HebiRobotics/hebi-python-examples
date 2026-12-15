@@ -88,12 +88,7 @@ class LayoutConfig:
     def __post_init__(self):
         self.layout_path = Path(self.layout_path)
         self.widgets = json.loads(self.layout_path.read_text(encoding="utf-8"))
-        self.axes = layout_axes(self.widgets)
-
-
-def layout_axes(widgets: list[dict]) -> list[int]:
-    """The axis channels a layout's widgets use."""
-    return [int(channel[1:]) for widget in widgets for channel in widget["channels"] if channel[0] == "a"]
+        self.axes = [int(channel[1:]) for widget in self.widgets for channel in widget["channels"] if channel[0] == "a"]
 
 
 def compose_layout(layout: list[dict], text: str, color: str) -> list[dict]:
