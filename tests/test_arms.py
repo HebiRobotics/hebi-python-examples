@@ -228,12 +228,12 @@ def test_arm_led_colors_are_the_same_in_every_demo():
         assert led.color == color, state_cls.__name__
 
 
-# ---------------------------------------------------------------- joystick_control_sm
+# ---------------------------------------------------------------- joystick_control
 
 
 def test_joystick_jog_sets_goal(imitation, lookup, started):
     """add_waypoint(position=...) without `t` raised on hebi >= 2.16.1; joint_target aliased the feedback buffer."""
-    from kits.arms import joystick_control_sm as js
+    from kits.arms import joystick_control as js
 
     arm, cfg = imitated_arm(imitation, lookup, ARMS_CONFIG / "A-2580-06.cfg.yaml")
     ctrl = started(js.ArmJoystickController.from_config(arm, cfg))
@@ -247,7 +247,7 @@ def test_joystick_jog_sets_goal(imitation, lookup, started):
 
 def test_joystick_disconnect_holds_position(imitation, lookup, started):
     """On Mobile IO disconnect the arm was sent to its home pose in 0.1 s."""
-    from kits.arms import joystick_control_sm as js
+    from kits.arms import joystick_control as js
     from kits.common.state_machine import DisconnectedState
 
     arm, cfg = imitated_arm(imitation, lookup, ARMS_CONFIG / "A-2580-06.cfg.yaml")
@@ -261,7 +261,7 @@ def test_joystick_disconnect_holds_position(imitation, lookup, started):
 
 
 def test_joystick_idle_input_leaves_the_gripper_and_a_press_toggles_it():
-    from kits.arms import joystick_control_sm as js
+    from kits.arms import joystick_control as js
 
     ctrl = fake_arm_controller(fake_gripper(1.0))
     teleop = js.JoystickTeleopState(ctrl)
@@ -284,7 +284,7 @@ def test_joystick_idle_input_leaves_the_gripper_and_a_press_toggles_it():
 
 def test_joystick_overtorque_holds_until_home(imitation, lookup, started):
     """The joystick arm handles the overtorque monitor like every arm: yellow and holding until home."""
-    from kits.arms import joystick_control_sm as js
+    from kits.arms import joystick_control as js
 
     arm, cfg = imitated_arm(imitation, lookup, ARMS_CONFIG / "A-2580-06.cfg.yaml")
     check_overtorque_holds_until_cleared(
@@ -300,7 +300,7 @@ def test_mobile_io_joystick_device(fake_mobile_io):
     import json
 
     from kits.arms.arm_controller import CLEAR_FAULT_LABEL, ArmOvertorqueState, show_clear_fault
-    from kits.arms.joystick_control_sm import LAYOUT_FILE, QUIT_BUTTON, parse_mobile_feedback
+    from kits.arms.joystick_control import LAYOUT_FILE, QUIT_BUTTON, parse_mobile_feedback
     from kits.common.mobile_io import MobileIODevice, compose_layout
 
     device = MobileIODevice(fake_mobile_io, LAYOUT_FILE, parse_mobile_feedback, quit_button=QUIT_BUTTON)
@@ -333,7 +333,7 @@ def test_mobile_io_joystick_device(fake_mobile_io):
     assert ("add_text", ("Demo stopped.",)) in fake_mobile_io.calls[-2:], "close() says the demo stopped"
 
 
-# ---------------------------------------------------------------- ar_control_sm
+# ---------------------------------------------------------------- ar_control
 
 
 def test_ar_teleop_home_button_homes(imitation, lookup, started):
@@ -434,7 +434,7 @@ def test_playback_input_is_ignored_without_a_playback_file(imitation, lookup, st
 
 def test_ar_main_parser_buttons(fake_mobile_io):
     """A4: the standalone AR demo read the lock button's state as the toggle, and the grip button as the lock."""
-    from kits.arms.ar_control_sm import parse_mobile_feedback
+    from kits.arms.ar_control import parse_mobile_feedback
 
     fake_mobile_io.press(b5=1)  # unlock (toggle on)
     inputs = parse_mobile_feedback(fake_mobile_io)
@@ -453,7 +453,7 @@ def test_ar_main_parser_buttons(fake_mobile_io):
 
 def test_ar_invalid_phone_orientation_is_nan(fake_mobile_io):
     """An invalid orientation must hold the arm (NaN pose is skipped), not track a made-up identity pose."""
-    from kits.arms.ar_control_sm import parse_mobile_feedback
+    from kits.arms.ar_control import parse_mobile_feedback
 
     fake_mobile_io.orientation = [0.0, 0.0, 0.0, 0.0]  # zero-norm quaternion: not a rotation
     assert np.all(np.isnan(parse_mobile_feedback(fake_mobile_io).rot))
@@ -462,7 +462,7 @@ def test_ar_invalid_phone_orientation_is_nan(fake_mobile_io):
 def test_mobile_io_pose_device(fake_mobile_io):
     import json
 
-    from kits.arms.ar_control_sm import LAYOUT_FILE, mobile_io_pose_device
+    from kits.arms.ar_control import LAYOUT_FILE, mobile_io_pose_device
     from kits.arms.arm_controller import CLEAR_FAULT_LABEL, ArmOvertorqueState
     from kits.common.input_device import InputDevice
     from kits.common.mobile_io import compose_layout

@@ -7,7 +7,7 @@ Both use the same controller and states (``pose_teleop.py``): the arm holds
 where it is on startup and only moves on user input. Only the device differs:
 
 * **Phone** (default): the Mobile IO in the arm config's family. Unlock (lock
-  button) to track the phone, lock to stop. See ``ar_control_sm.py``.
+  button) to track the phone, lock to stop. See ``ar_control.py``.
 * **Haptic arm** (``--haptic HAPTIC_CONFIG``): hold the teleop button with the
   handle floating to track it; let go to stop. The handle renders force
   feedback. See ``kits/haptic/haptic_teleop.py``.
@@ -31,7 +31,7 @@ from kits.haptic.haptic_teleop import CONFIG_DIR as HAPTIC_CONFIG_DIR
 from kits.haptic.haptic_teleop import create_arm_controller, open_haptic_device
 from kits.haptic.sdf import load_workspace
 
-from .ar_control_sm import mobile_io_pose_device
+from .ar_control import mobile_io_pose_device
 from .arm_controller import CONFIG_DIR, create_arm
 from .pose_teleop import PoseTeleopController, device_frame_mapping
 

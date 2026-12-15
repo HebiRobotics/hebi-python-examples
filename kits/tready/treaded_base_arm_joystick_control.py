@@ -15,7 +15,7 @@ from functools import partial
 import hebi
 
 from kits.arms.arm_controller import create_arm
-from kits.arms.joystick_control_sm import ArmJoystickController, ArmJoystickInputs
+from kits.arms.joystick_control import ArmJoystickController, ArmJoystickInputs
 from kits.common.input_device import run
 from kits.common.mobile_io import LayoutConfig, wait_for_mobile_io
 

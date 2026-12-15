@@ -15,7 +15,7 @@ from functools import partial
 
 import hebi
 
-from kits.arms.ar_control_sm import phone_pose_inputs
+from kits.arms.ar_control import phone_pose_inputs
 from kits.arms.arm_controller import create_arm
 from kits.arms.pose_teleop import PoseInputs, PoseTeleopController, device_frame_mapping
 from kits.common.input_device import run

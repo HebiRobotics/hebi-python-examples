@@ -97,7 +97,7 @@ def gamepad_demo_devices(fake_mobile_io):
 
 
 def test_without_the_tablet_the_arm_holds_too(fake_mobile_io):
-    from kits.arms.joystick_control_sm import ArmJoystickInputs
+    from kits.arms.joystick_control import ArmJoystickInputs
     from kits.tready.treaded_base_core import TreadyInputs
 
     tablet, gamepad, group = gamepad_demo_devices(fake_mobile_io)

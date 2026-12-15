@@ -1,6 +1,6 @@
 """Teleoperate an arm's end effector from a device that reports a 6-DoF pose.
 
-Used by the Mobile IO AR demo (``ar_control_sm.py``, phone pose) and the haptic
+Used by the Mobile IO AR demo (``ar_control.py``, phone pose) and the haptic
 arm demo (``kits/haptic/haptic_teleop.py``, haptic handle pose).
 
 States: Startup -> Idle <-> Teleop, and Homing on the home input. The arm holds

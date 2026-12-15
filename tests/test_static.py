@@ -122,7 +122,7 @@ def test_ar_arm_demo_works_with_older_scipy():
     for path in [
         "tready/treaded_base_arm_io_control.py",
         "camera/pan_tilt_mast.py",
-        "arms/ar_control_sm.py",
+        "arms/ar_control.py",
         "arms/pose_teleop.py",
         "haptic/haptic_teleop.py",
         "haptic/haptic_input.py",

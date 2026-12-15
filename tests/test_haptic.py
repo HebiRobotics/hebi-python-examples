@@ -168,7 +168,7 @@ def test_device_frame_mapping_is_the_ar_formula(ref):
     inputs = sample_inputs()
     inputs.xyz_scaling = np.array([1.0, 0.5, 2.0])
     xyz, rot = device_frame_mapping(ref, inputs)
-    # ar_control_sm before the pose teleop refactor
+    # ar_control before the pose teleop refactor
     rot_mat = ref.device_rot
     assert np.allclose(xyz, ref.arm_xyz + inputs.xyz_scaling * (rot_mat.T @ (inputs.xyz - ref.device_xyz)))
     assert np.allclose(rot, rot_mat.T @ inputs.rot @ ref.arm_rot)

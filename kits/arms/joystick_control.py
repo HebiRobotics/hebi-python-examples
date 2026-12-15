@@ -11,7 +11,7 @@ home button, which reads "Clear Fault" meanwhile, then resumes in Teleop.
 The phone is a ``MobileIODevice`` showing ``LAYOUT_FILE`` and read by
 :func:`parse_mobile_feedback`, run by ``kits.common.input_device.run``.
 
-    python -m kits.arms.joystick_control_sm A-2580-06G.cfg.yaml [--no-gripper]
+    python -m kits.arms.joystick_control A-2580-06G.cfg.yaml [--no-gripper]
 """
 
 from __future__ import annotations
@@ -181,7 +181,7 @@ class ArmJoystickController(ArmController[ArmJoystickInputs]):
 QUIT_BUTTON = 4
 
 
-LAYOUT_FILE = CONFIG_DIR / "layouts" / "joystick_control_sm.json"
+LAYOUT_FILE = CONFIG_DIR / "layouts" / "joystick_control.json"
 
 
 JOG_SPEEDS = JogSpeeds(xy=0.25, z=0.1, rotate=0.5, wrist=0.75)

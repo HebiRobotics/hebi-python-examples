@@ -4,7 +4,7 @@ The state machine is shared with the haptic arm demo (``pose_teleop.py``):
 the arm holds where it is on startup and only moves on user input. Unlock
 (lock button) to start tracking the phone; lock again to stop.
 
-    python -m kits.arms.ar_control_sm A-2580-06G.cfg.yaml
+    python -m kits.arms.ar_control A-2580-06G.cfg.yaml
 
 runs ``kits/arms/pose_teleop_demo.py``, the entry point for every pose
 device: the same as ``python -m kits.arms.pose_teleop_demo A-2580-06G.cfg.yaml``.
@@ -59,7 +59,7 @@ def phone_pose_inputs(
     )
 
 
-LAYOUT_FILE = CONFIG_DIR / "layouts" / "ar_control_sm.json"
+LAYOUT_FILE = CONFIG_DIR / "layouts" / "ar_control.json"
 
 
 QUIT_BUTTON = 8

@@ -26,7 +26,7 @@ import typing
 import hebi
 
 from kits.arms.arm_controller import ArmHomingState, ArmOvertorqueState, create_arm
-from kits.arms.joystick_control_sm import ArmJoystickController, ArmJoystickInputs, JoystickTeleopState
+from kits.arms.joystick_control import ArmJoystickController, ArmJoystickInputs, JoystickTeleopState
 from kits.common.config import user_data
 from kits.common.gamepad import GamepadDevice
 from kits.common.input_device import DeviceGroup, run
