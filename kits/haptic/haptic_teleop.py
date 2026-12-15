@@ -60,6 +60,8 @@ if TYPE_CHECKING:
     from hebi.experimental import HapticHandleState
 
 CONFIG_DIR = Path(__file__).absolute().parent / "config"
+# Seconds: how quickly the arm follows the handle
+TRAJ_DURATION = 0.25
 
 
 def create_arm_controller(arm: Arm, cfg: hebi.config.HebiConfig, gripper: Gripper | None = None, **kwargs: Any) -> PoseTeleopController:
@@ -73,7 +75,7 @@ def create_arm_controller(arm: Arm, cfg: hebi.config.HebiConfig, gripper: Grippe
     """
     kwargs.setdefault("mapping", base_frame_mapping)
     kwargs.setdefault("ik_seed", home_elbow_seed)
-    kwargs.setdefault("default_traj_duration", 0.25)
+    kwargs.setdefault("default_traj_duration", TRAJ_DURATION)
     return PoseTeleopController.from_config(arm, cfg, gripper, **kwargs)
 
 

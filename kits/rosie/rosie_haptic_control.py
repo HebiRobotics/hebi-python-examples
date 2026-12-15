@@ -34,7 +34,7 @@ from kits.common.config import add_config_argument, add_log_argument, config_arg
 from kits.common.input_device import InputDevice, run
 from kits.haptic.haptic_input import HandleAxis
 from kits.haptic.haptic_teleop import CONFIG_DIR as HAPTIC_CONFIG_DIR
-from kits.haptic.haptic_teleop import create_arm_controller, open_haptic_device
+from kits.haptic.haptic_teleop import TRAJ_DURATION, create_arm_controller, open_haptic_device
 from kits.haptic.sdf import load_workspace
 
 from .rosie_base import CONFIG_DIR, LOG_DIR, chassis_velocity, find_rosie
@@ -47,10 +47,6 @@ if TYPE_CHECKING:
     from kits.arms.pose_teleop import PoseInputs
     from kits.bases.omni_base import ChassisVelocity
     from kits.haptic.haptic_teleop import HapticPoseDevice
-
-
-# Seconds: the haptic demo's trajectory duration (see kits/haptic/haptic_teleop.py)
-HAPTIC_TRAJ_DURATION = 0.25
 
 
 @dataclass(frozen=True)
@@ -151,7 +147,7 @@ def main(argv: Sequence[str] | None = None):
             gripper,
             workspace_limits=limits,
             xyz_scale=haptic_cfg.get("xyz_scale", 1.0),
-            traj_duration=HAPTIC_TRAJ_DURATION,
+            traj_duration=TRAJ_DURATION,
         ),
     )
 
