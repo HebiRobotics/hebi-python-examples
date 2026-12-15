@@ -35,7 +35,7 @@ import numpy as np
 from hebi.experimental import ButtonState
 
 from kits.arms.pose_teleop import PoseInputs
-from kits.common.utils import rotation_from_wxyz
+from kits.common.utils import deadzone, rotation_from_wxyz
 
 if TYPE_CHECKING:
     from hebi.experimental import HapticArm, HapticHandleState
@@ -78,8 +78,7 @@ class HandleAxis:
             return 0.0
         value = max(-1.0, min(1.0, (volts - self.center) / self.span))
         # Rescaled past the deadzone, so the value starts from 0 at its edge
-        magnitude = max(0.0, abs(value) - self.deadzone) / (1.0 - self.deadzone)
-        return self.sign * math.copysign(magnitude, value)
+        return self.sign * deadzone(value, self.deadzone, rescale=True)
 
 
 @dataclass

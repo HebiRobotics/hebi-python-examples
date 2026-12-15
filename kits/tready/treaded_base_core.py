@@ -12,7 +12,7 @@ from scipy.spatial.transform import Rotation as R
 
 from kits.common.gains import load_gains
 from kits.common.state_machine import Controller, ControllerState, wait_for_group
-from kits.common.utils import rotation_from_wxyz
+from kits.common.utils import clear_led, rotation_from_wxyz, set_led_color
 
 if typing.TYPE_CHECKING:
     from hebi._internal.group import Group
@@ -468,11 +468,7 @@ class TreadedBase(GroupManager):
         self.robot_model = hebi.robot_model.import_from_hrdf(hrdf_file)
 
     def set_color(self, color: hebi.Color | str):
-        color_cmd = hebi.GroupCommand(self.group.size)
-        color_cmd.led.color = color
-        self.group.send_command(color_cmd)
+        set_led_color(self.group, color)
 
     def clear_color(self):
-        color_cmd = hebi.GroupCommand(self.group.size)
-        color_cmd.led.color = hebi.Color(0, 0, 0, 0)
-        self.group.send_command(color_cmd)
+        clear_led(self.group)

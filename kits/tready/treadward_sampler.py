@@ -20,6 +20,7 @@ from hebi._internal.ffi._marshalling import CommandIoBankField
 from hebi.arm import GroupManager
 
 from kits.common.state_machine import Controller, ControllerState
+from kits.common.utils import clear_led, set_led_color
 
 if TYPE_CHECKING:
     from hebi._internal.group import Group
@@ -253,12 +254,10 @@ class CoreSampler(GroupManager):
     # ------------------------------------------------------------------
 
     def set_color(self, color: hebi.Color | str):
-        color_cmd = hebi.GroupCommand(self.group.size)
-        color_cmd.led.color = color
-        self.group.send_command(color_cmd)
+        set_led_color(self.group, color)
 
     def clear_color(self):
-        self.set_color(hebi.Color(0, 0, 0, 0))
+        clear_led(self.group)
 
     def stop_wiggler(self):
         """Turn the wiggler off with a direct command. Use after the control thread has stopped."""

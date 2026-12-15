@@ -2,6 +2,7 @@ import os
 import typing
 
 from kits.common.mobile_io import send_layout_until_acked, set_mobile_io_instructions
+from kits.common.utils import deadzone
 
 if typing.TYPE_CHECKING:
     from collections.abc import Callable
@@ -61,10 +62,7 @@ def wait_for_stand_up(mio: 'MobileIO', keep_waiting: 'Callable[[], bool]') -> bo
 
 def deadzone_clip_scaled(hexapod, out_scale, dz_scale=1.0):
     def calculate(val):
-        if abs(val) <= hexapod.joystick_dead_zone * dz_scale:
-            return 0.0
-        else:
-            return val * out_scale
+        return deadzone(val, hexapod.joystick_dead_zone * dz_scale) * out_scale
     return calculate
 
 

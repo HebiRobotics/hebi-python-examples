@@ -2,15 +2,27 @@
 the Mobile IO helpers in kits/common/mobile_io.py, load_gains in kits/common/gains.py and the device
 main loop in kits/common/input_device.py."""
 
+import math
 import re
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 from scipy.spatial.transform import Rotation as R
 
 from kits.common.config import user_data
 from kits.common.input_device import DeviceGroup, InputDevice, run
-from kits.common.utils import roll_pitch_yaw, rotation_from_wxyz, rotation_x, rotation_y, rotation_z, timestamped_log_name
+from kits.common.utils import (
+    clear_led,
+    deadzone,
+    roll_pitch_yaw,
+    rotation_from_wxyz,
+    rotation_x,
+    rotation_y,
+    rotation_z,
+    set_led_color,
+    timestamped_log_name,
+)
 
 
 def test_rotation_from_wxyz_matches_scipy():
@@ -355,3 +367,29 @@ def test_roll_pitch_yaw_matches_scipy():
     roll_pitch_yaw(rotation_x(0.3), out[:, 1])
     assert np.allclose(out[:, 1], [0.3, 0.0, 0.0]), "fills the given output, a column of a larger array"
     assert np.isnan(roll_pitch_yaw(rotation_y(np.pi / 2))).all(), "NaN at gimbal lock"
+
+
+def test_deadzone_zeroes_the_band_and_otherwise_passes_the_value_through():
+    assert deadzone(0.05, 0.1) == 0.0 and deadzone(-0.1, 0.1) == 0.0, "within the band, edge included"
+    assert deadzone(0.5, 0.1) == 0.5 and deadzone(-0.5, 0.1) == -0.5, "outside it: unchanged, so there is a jump at the edge"
+
+
+def test_deadzone_can_rescale_so_the_output_starts_from_zero():
+    assert deadzone(0.1 + 1e-9, 0.1, rescale=True) == pytest.approx(0.0, abs=1e-6)
+    assert deadzone(1.0, 0.1, rescale=True) == 1.0 and deadzone(-1.0, 0.1, rescale=True) == -1.0
+    assert deadzone(0.55, 0.1, rescale=True) == pytest.approx(0.5)
+
+
+def test_deadzone_returns_nan_unless_told_what_to_return():
+    assert math.isnan(deadzone(float("nan"), 0.1))
+    assert deadzone(float("nan"), 0.1, nan=0.0) == 0.0
+
+
+def test_led_helpers_send_one_command_to_the_whole_group():
+    sent = []
+    group = SimpleNamespace(size=3, send_command=sent.append)
+    set_led_color(group, "red")
+    clear_led(group)
+    assert [len(cmd.led.color) for cmd in sent] == [3, 3]
+    assert str(sent[0].led.color[0]) == "Color(R:255, G:0, B:0, A:255)"
+    assert str(sent[1].led.color[0]) == "Color(R:0, G:0, B:0, A:0)", "transparent: the module's own LED color shows again"

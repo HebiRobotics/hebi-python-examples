@@ -21,7 +21,6 @@ holds. Both resume when their inputs come back.
 
 from __future__ import annotations
 
-import math
 import typing
 
 import hebi
@@ -32,6 +31,7 @@ from kits.common.config import user_data
 from kits.common.gamepad import GamepadDevice
 from kits.common.input_device import DeviceGroup, run
 from kits.common.mobile_io import wait_for_mobile_io
+from kits.common.utils import deadzone as common_deadzone
 from kits.common.state_machine import DisconnectedState
 
 from .arm_jog import jog_inputs
@@ -59,9 +59,7 @@ LEFT_BUMPER, RIGHT_BUMPER = 5, 6
 
 def deadzone(value: float, width: float = DEADZONE) -> float:
     """``value`` (in [-1, 1]) with readings within ``width`` of 0 as 0, and the rest rescaled to start from 0. NaN is 0."""
-    if math.isnan(value) or abs(value) <= width:
-        return 0.0
-    return math.copysign((abs(value) - width) / (1.0 - width), value)
+    return common_deadzone(value, width, rescale=True, nan=0.0)
 
 
 def gamepad_address(base_cfg: hebi.config.HebiConfig, arm_cfg: hebi.config.HebiConfig) -> tuple[str, str]:

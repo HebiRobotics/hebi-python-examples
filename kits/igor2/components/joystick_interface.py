@@ -3,6 +3,8 @@ import typing
 
 import numpy as np
 
+from kits.common.utils import deadzone
+
 if typing.TYPE_CHECKING:
   from .igor import Igor
   from hebi._internal.mobile_io import MobileIO
@@ -35,19 +37,13 @@ CHASSIS_VEL_AXIS = 8  # body joystick, vertical
 
 def deadzone_clip(igor: 'Igor'):
   def calculate(val):
-    if abs(val) <= igor._joy_dead_zone:
-      return 0.0
-    else:
-      return val
+    return deadzone(val, igor._joy_dead_zone)
   return calculate
 
 
 def deadzone_clip_scaled(igor: 'Igor', dz_scale, out_scale):
   def calculate(val):
-    if abs(val) <= igor._joy_dead_zone * dz_scale:
-      return 0.0
-    else:
-      return val * out_scale
+    return deadzone(val, igor._joy_dead_zone * dz_scale) * out_scale
   return calculate
 
 
